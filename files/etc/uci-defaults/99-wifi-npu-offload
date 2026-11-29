@@ -4,9 +4,8 @@
 # HG5585F 系列：固定 NAT 行为 + 启用硬件卸载自动匹配服务。
 #
 # 2026-11-29 调整：flow_offloading / flow_offloading_hw 不再在这里盲开。
-#   真机核实 PON 机型若 airoha_eth 未注册，hw=1 只是空开关；改由
-#   /etc/init.d/hw-accel 每次开机探测 PPE/NPU/WED/EIP93 后按条件启用，
-#   并写 /tmp/hw-accel.state 供巡检采集。本脚本只保留与硬件无关的固定项。
+#   PPE 是否可用必须由 /etc/init.d/hw-accel 每次开机探测后决定；
+#   本脚本只保留与硬件无关的固定项，避免未探测时渲染空 hw 卸载标志。
 
 . /lib/functions.sh
 

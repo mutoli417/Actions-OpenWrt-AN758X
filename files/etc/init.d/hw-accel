@@ -12,9 +12,11 @@
 # 本脚本每次开机重新探测，按"条件满足才开"的原则自动匹配：
 #   PPE 在位  -> flow_offloading=1 + flow_offloading_hw=1（真硬件卸载）
 #   PPE 缺失  -> flow_offloading=1（软件 flowtable）+ flow_offloading_hw=0（不渲染空 hw 标志）
-#   WED 在位  -> packet_steering=0（WED 与 RPS 冲突）
+#   WED 实际可用 -> packet_steering=0（WED 与 RPS 冲突）
 #   无 WED 且多核 -> packet_steering=1（RPS 分摊协议栈处理）
-#   有 mt7915e + WED 参数可写 -> wed_enable=Y（WiFi 硬件卸载）
+#
+# wed_enable 必须在 mt7915e probe 之前由 mt76 包写入；本服务不在运行时改它。
+# 参数存在或为 Y 都不等于 WED 可用，内核还必须带 mtk_wed 数据面。
 #
 # 顺序：START=18，早于 firewall(19)/network(20)，保证 fw4/packet_steering
 #   启动时读到的是探测后的配置。
@@ -58,9 +60,34 @@ npu_fw() {
 	dmesg 2>/dev/null | sed -n 's/.*NPU fw version: //p' | head -1
 }
 
+wifi_wed_param() {
+	local p=/sys/module/mt7915e/parameters/wed_enable
+	[ -r "$p" ] || { echo absent; return 0; }
+	cat "$p" 2>/dev/null
+}
+
+# MT7915/MT7916 只走通用 mtk_wed，不走 MT7996 的 mt76_npu 数据面。
+# debugfs / 平台驱动 / 内核符号任一命中才说明内核带 WED 支持。
+wifi_wed_kernel_present() {
+	[ -d /sys/kernel/debug/wed ] && return 0
+	[ -d /sys/module/mtk_wed ] && return 0
+	[ -d /sys/bus/platform/drivers/mtk_wed ] && return 0
+	grep -qw mtk_wed_device_attach /proc/kallsyms 2>/dev/null
+}
+
 has_wifi_wed() {
-	[ -d /sys/module/mt7915e ] || return 1
-	[ -e /sys/module/mt7915e/parameters/wed_enable ]
+	[ "$(wifi_wed_param)" = "Y" ] && wifi_wed_kernel_present
+}
+
+radio_count() {
+	set -- /sys/class/ieee80211/phy*
+	[ -e "$1" ] || { echo 0; return 0; }
+	echo "$#"
+}
+
+radio_disabled_count() {
+	[ -f /etc/config/wireless ] || { echo 0; return 0; }
+	uci -q show wireless 2>/dev/null | grep -c "\\.disabled='1'" || true
 }
 
 has_eip93() {
@@ -76,26 +103,17 @@ set_fw() { # $1=key $2=value
 	log "firewall.$1: ${cur:-<unset>} -> $2"
 }
 
-apply_wifi_wed() {
-	local cur
-	cur="$(cat /sys/module/mt7915e/parameters/wed_enable 2>/dev/null)"
-	case "$cur" in
-	Y|y|1) return 0 ;;
-	esac
-	# 模块已加载后再写参数通常无效，仅在可写且当前非 Y 时尝试；失败只告警
-	if echo Y > /sys/module/mt7915e/parameters/wed_enable 2>/dev/null; then
-		log "mt7915e wed_enable: ${cur:-?} -> Y"
-	else
-		log "mt7915e wed_enable 不可在线写入（需 mt76 Makefile MODPARAMS 编译期注入，见 PON 仓 #43）"
-	fi
-}
-
 probe() {
 	local ppe=0 npu=0 fw="" wed=0 eip=0 cores ppe_stat=""
+	local wed_param wed_driver=0 wifi_phys wifi_disabled
 	has_ppe && ppe=1
 	has_npu && npu=1
 	fw="$(npu_fw)"
+	wed_param="$(wifi_wed_param)"
+	wifi_wed_kernel_present && wed_driver=1
 	has_wifi_wed && wed=1
+	wifi_phys="$(radio_count)"
+	wifi_disabled="$(radio_disabled_count)"
 	has_eip93 && eip=1
 	cores="$(grep -c ^processor /proc/cpuinfo 2>/dev/null || echo 1)"
 
@@ -119,9 +137,6 @@ probe() {
 	uci -q commit network
 	ppe_stat="$(ppe_stats)"
 
-	# ---- WiFi WED ----
-	[ "$wed" = 1 ] && apply_wifi_wed
-
 	# ---- 快照 ----
 	{
 		echo "ppe=$ppe"
@@ -129,6 +144,10 @@ probe() {
 		echo "npu=$npu"
 		echo "npu_fw=${fw:-none}"
 		echo "wed=$wed"
+		echo "wed_param=${wed_param:-unknown}"
+		echo "wed_driver=$wed_driver"
+		echo "wifi_phys=${wifi_phys:-0}"
+		echo "wifi_disabled=${wifi_disabled:-0}"
 		echo "eip93=$eip"
 		echo "cores=$cores"
 		echo "flow_offloading=$(uci -q get firewall.@defaults[0].flow_offloading)"
@@ -137,7 +156,7 @@ probe() {
 		echo "updated=$(date '+%Y-%m-%d %H:%M:%S')"
 	} > "$STATE"
 
-	log "PPE=$ppe(${ppe_stat:-n/a}) NPU=$npu(fw=${fw:-none}) WED=$wed EIP93=$eip cores=$cores -> " \
+	log "PPE=$ppe(${ppe_stat:-n/a}) NPU=$npu(fw=${fw:-none}) WED=$wed(param=$wed_param driver=$wed_driver) WiFi=phys$wifi_phys/disabled$wifi_disabled EIP93=$eip cores=$cores -> " \
 	    "offload=$(uci -q get firewall.@defaults[0].flow_offloading)/hw=$(uci -q get firewall.@defaults[0].flow_offloading_hw) " \
 	    "steering=$(uci -q get network.globals.packet_steering)"
 }

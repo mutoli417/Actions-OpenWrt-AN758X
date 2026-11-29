@@ -209,7 +209,9 @@ openssl speed -evp chacha20-poly1305
 
 ## 硬件卸载自动匹配（`/etc/init.d/hw-accel`）
 
-2026-11-29 真机核实（HG5382A，与 hg5585f-ct 同为 an7581）：**PPE 硬件转发卸载是工作的**——`airoha_eth` 已 probe，FOE 流表 559 条、`BND` 绑定流在位、`npu_attached: 1`；NPU（fw 1456.62）服务 mt76 WED 并挂接 PPE。注意 PPE debugfs 在 6.19 回移补丁后位于 **`/sys/kernel/debug/ppe/`**，不再是 `airoha/<dev>/ppe/`。
+2026-11-29 真机核实（HG5382A，与 hg5585f-ct 同为 an7581）：**PPE 硬件转发卸载是工作的**——`airoha_eth` 已 probe，FOE 流表 559 条、`BND` 绑定流在位、`npu_attached: 1`；NPU 固件 1456.62 已加载并挂接 PPE。注意 PPE debugfs 在 6.19 回移补丁后位于 **`/sys/kernel/debug/ppe/`**，不再是 `airoha/<dev>/ppe/`。
+
+**HG5585F 的 MT7916D 不能据此宣称已启用 NPU/WiFi 卸载**：当前 mt76（2026-10-28）只有 MT7996 调用 `mt76_npu_init()`，MT7915/MT7916 没有这条数据面，仅支持通用 `mtk_wed`；而当前 an7581 内核树也没有 `mtk_wed` 驱动。DTS 中的 `airoha,npu` 属性不是 MT7916 加速开关。因此现版本保持 WiFi 软件路径可用，并把 WED 如实报为 0；实现 MT7916 NPU/WED 需要另一套内核/驱动移植，不能靠 `wed_enable=Y` 伪装。
 
 旧实现用一次性 uci-defaults 盲开 `flow_offloading_hw=1`，不探测能力、WED/RPS 关系也没处理。现改为 **每次开机探测、条件满足才启用**（`START=18`，早于 firewall/network）：
 
@@ -217,7 +219,7 @@ openssl speed -evp chacha20-poly1305
 |---|---|---|
 | PPE 在位 | `/sys/kernel/debug/ppe/entries` 或 `airoha*/*/ppe` 或 `platform/*ethernet` 任一 | `flow_offloading=1 + flow_offloading_hw=1` |
 | PPE 缺失 | 上述都不命中 | `flow_offloading=1 + flow_offloading_hw=0`（不渲染空 hw 标志） |
-| WiFi WED | `/sys/module/mt7915e/parameters/wed_enable` 存在 | 尝试写 `Y`；**且 `packet_steering=0`**（WED 与 RPS 冲突） |
+| WiFi WED | `wed_enable=Y` 且内核存在 mtk_wed（debugfs/平台驱动/内核符号） | 才按 WED 可用处理并设 `packet_steering=0`；不在 probe 后补写模块参数 |
 | 无 WED 且多核 | cores>1 | `packet_steering=1`，并恢复可能被 disable 的 packet_steering 服务 |
 | EIP93 | `/proc/crypto` 有 eip93 driver | 仅记录；是否编入由 `opt_eip93` opt-in（见上节陷阱说明） |
 
@@ -226,4 +228,4 @@ openssl speed -evp chacha20-poly1305
 cat /tmp/hw-accel.state       # 供巡检脚本采集
 ```
 
-`99-wifi-npu-offload` 现只固定 fullcone / fullcone6 并 `enable` 本服务，所有 an7581 机型统一启用（无硬件时自动降级，无副作用）。
+`99-wifi-npu-offload` 现只固定 fullcone / fullcone6 并 `enable` 本服务，所有 an7581 机型统一启用（无硬件时自动降级，无副作用）。状态快照另含 `wed_param`、`wed_driver`、`wifi_phys`、`wifi_disabled`；HG5585F 全系构建在 defconfig 后硬校验 cfg80211/mac80211/mt76/MT7916 固件/hostapd/ucode 后端，缺任一项即失败，不再发布无线栈残缺固件。

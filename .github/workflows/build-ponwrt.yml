@@ -906,6 +906,30 @@ jobs:
           fi
           echo "✅ PON 关键包校验通过"
 
+          # HG5585F 全系都是 MT7916D 双频机型。无线栈曾出现 config 写了 =y、
+          # 真机却整套缺失的情况；只查 mt7915e 不够，hostapd / ucode 后端也必须在。
+          # 任何一个依赖被 defconfig 静默剔除都直接中止，不发布残缺无线固件。
+          case "$PROFILE" in
+            fiberhome_hg5585f-*)
+              WIFI_MISSING=""
+              for p in \
+                kmod-cfg80211 kmod-mac80211 kmod-mt76-core kmod-mt76-connac \
+                kmod-mt7915e kmod-mt7916-firmware hostapd-common wpad-openssl \
+                wifi-scripts ucode-mod-nl80211 ucode-mod-rtnl; do
+                grep -q "^CONFIG_PACKAGE_${p}=y" .config || WIFI_MISSING="$WIFI_MISSING $p"
+              done
+              for s in DRIVER_11AC_SUPPORT DRIVER_11AX_SUPPORT KERNEL_PAGE_POOL KERNEL_RELAY; do
+                grep -q "^CONFIG_${s}=y" .config || WIFI_MISSING="$WIFI_MISSING $s"
+              done
+              if [ -n "$WIFI_MISSING" ]; then
+                echo "::error::HG5585F 无线栈在 defconfig 后不完整:$WIFI_MISSING"
+                echo "::error::请检查 mac80211/mt76/hostapd/wifi-scripts 的依赖与 feeds；不得继续发布无无线固件"
+                exit 1
+              fi
+              echo "✅ HG5585F MT7916D 完整无线栈校验通过（驱动/固件/hostapd/ucode）"
+              ;;
+          esac
+
           # 状态插件校验：第三方包缺失时 =y 被当无效符号删掉，界面里就少菜单
           OPT_MISS=""
           for p in luci-app-airoha-npu luci-app-pon-status luci-app-natmode luci-app-igmpproxy; do
