@@ -823,6 +823,20 @@ jobs:
           dos2unix "$S" 2>/dev/null || true
           bash "$S" "$BUILD_ROOT/openwrt"
 
+      # HomeProxy DNS schema 迁移：把 logical 兜底规则里的裸 GeoIP rule_set
+      # 改为 evaluate 探测 + match_response 响应匹配，消除 1.14.3 下
+      # legacy address filter 硬校验拒绝。幂等；锚点缺失 / 计数不符中止构建。
+      - name: Apply HomeProxy DNS address-filter migration patch
+        run: |
+          cd "$BUILD_ROOT/openwrt"
+          WS="$GITHUB_WORKSPACE"
+          S="$WS/scripts/patch-homeproxy-dns-addr-filter.sh"
+          P="$WS/scripts/patch-homeproxy-dns-addr-filter.py"
+          [ -f "$S" ] || { echo "::error::缺 $S，构建中止"; exit 1; }
+          [ -f "$P" ] || { echo "::error::缺 $P，构建中止"; exit 1; }
+          dos2unix "$S" "$P" 2>/dev/null || true
+          bash "$S" "$BUILD_ROOT/openwrt"
+
       # HomeProxy SmartDNS 接入（B 方案 5334 统一递归引擎）：追加 local-dns 本地
       # 递归器；main-out 解析器与 dnsmasq 上游按 smartdns_enabled 开关条件切到
       # 5334，默认关，保持 5333 main-dns race 主路径。幂等，包整体缺失警告跳过。

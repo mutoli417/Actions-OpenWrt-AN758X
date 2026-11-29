@@ -9,12 +9,13 @@
 ## 升级铁律
 
 1. **homeproxy 与 sing-box 必须从同一 ImmortalWrt feed 配套升级**，禁止单独把 sing-box 升到新版本。
-2. 背景：homeproxy 的 `generate_client.uc` 生成的 DNS 配置仍使用 legacy 字段（address filter
+2. 背景：homeproxy 的 `generate_client.uc` 生成的 DNS 配置曾使用 legacy 字段（address filter
    fields、`strategy` DNS rule action）。sing-box `1.14.0` 已标记弃用，**`1.16.0` 移除**。
    单独升 sing-box 到 1.16 而 homeproxy 未跟进，会出现配置解码失败、服务起不来（上游 issue
    `#632` 同类版本错配）。本固件已由 `patch-homeproxy-dns-legacy-strategy.sh` 剥离两条国内
-   DNS 规则上的规则级 legacy `strategy`；服务器 `domain_resolver.strategy` 属新 schema
-   字段，保留不动。
+   DNS 规则上的规则级 legacy `strategy`，并由 `patch-homeproxy-dns-addr-filter.sh` 把裸 GeoIP
+   DNS 子规则迁移到 `evaluate` 探测 + `match_response` 响应匹配；服务器 `domain_resolver.strategy`
+   属新 schema 字段，保留不动。
 3. 升级后校验：
    - `sing-box check -c /var/run/homeproxy/sing-box-c.json`
    - `/etc/init.d/homeproxy status` 应为 `running`
@@ -45,6 +46,7 @@
 - `scripts/patch-homeproxy-v6hybrid.sh`：编译树源码层补丁（混合双栈：海外 v4-only + 非 CN v6 兜底阻断 + 追加两台境外备用 DNS）
 - `scripts/patch-homeproxy-resolver-failover.sh`：编译树源码层补丁（出站节点域名解析冗余：直连备用 DNS + main-out 显式解析器 3s 超时 + proxy-domain 与 geosite-noncn 境外查询三路 evaluate/respond+race 并行 + 全败回落国内直连 UDP 兜底）
 - `scripts/patch-homeproxy-dns-legacy-strategy.sh`：编译树源码层补丁（DNS schema 迁移：剥离 geosite-cn / 国内 v6 logical 两条规则上的规则级 legacy `strategy: prefer_ipv6`；prefer_ipv6 保留在 china-dns 服务器 `domain_resolver.strategy`，消除与 evaluate/respond+race 规则在 1.14.3 下的互斥硬校验失败）
+- `scripts/patch-homeproxy-dns-addr-filter.sh` + `.py`：编译树源码层补丁（DNS schema 迁移：国内兜底 logical 规则前注入 `cn-ip-probe` evaluate 探测；裸 `rule_set: 'geoip-cn'` 子规则改为 `match_response: 'cn-ip-probe'`，消除 legacy address filter 在 1.14.3 下的硬校验拒绝）
 - `scripts/patch-homeproxy-smartdns.sh`：编译树源码层补丁（B 方案：local-dns 5334 服务器 + main-out 解析器/dnsmasq 上游按开关条件切换）
 - `files/etc/config/smartdns`：B 方案 UCI 配置（默认 `enabled=0` 旁路关闭）
 - `files/etc/smartdns/custom.conf`：节点域名 cn 直连护栏 + 双栈对齐 / 陈旧缓存护栏
@@ -123,6 +125,29 @@ schema 字段，不在剥离范围），国内 v4+v6 双栈行为不变；全局
 marker 计数 2；脚本幂等，上游已自行迁移时 warning 跳过；锚点未命中 / 剥离计数不符 →
 `::error::` 并 exit 1 中止构建。待 soak：新构建产物 `sing-box check` 通过、homeproxy
 `running`；真机复核在 SSH 通道恢复后进行。
+
+## DNS GeoIP address filter 迁移（dns-addr-filter 补丁）
+
+**互斥根因**：resolver-failover 注入 evaluate/respond、match_response、race 等新动作后，
+legacy DNS 模式被禁用；此时国内兜底 `logical and` 子规则里裸挂 IP 规则集
+`rule_set: 'geoip-cn'`，仍属 legacy address filter 字段。sing-box 1.14.3 在启动校验阶段
+直接 FATAL：`validate dns rule[N]: sub rule[1]: Legacy Address Filter Fields in DNS rules`，
+homeproxy 记 `wrong client configuration detected`，实例不起。
+
+**迁移形态**：在该 logical 规则前注入一条带 tag 的 `evaluate` 探测规则
+（`server: 'china-dns'`，`tag: 'cn-ip-probe'`）；GeoIP 子规则改为
+`rule_set: 'geoip-cn', match_response: 'cn-ip-probe'`，地址匹配发生在上一步已取得的
+响应上。未被 `geosite-cn` / `geosite-noncn` 命中的未知域名先经 china-dns 探测，响应 IP
+属 CN 规则集仍走 china-dns，其余落到最终 main-dns 路径。
+
+**校验口径**：迁移 marker 与 `cn-ip-probe` `match_response` 各 1 处；脚本幂等，上游已
+自行迁移时 warning 跳过；缺 `odns-n3` race 锚点（顺序错误）、锚点未命中 / 计数不符 →
+`::error::` 并 exit 1 中止构建。
+
+**真机热修验证（2026-11-29 22:32，HG5382A）**：同款模板热修后 `sing-box check` 通过，
+homeproxy `running`（sing-box PID 24216）；百度 200，Google / Cloudflare generate_204
+204，ipify 200；block-out v4=0，DNS exchange failed=0，可用内存约 266M、overlay 0%。
+源码补丁仍待新构建产物刷机后 soak 复核。
 
 ## 可选：整机关 IPv6（与混合双栈互斥）
 
