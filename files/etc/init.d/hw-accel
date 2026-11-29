@@ -1,0 +1,144 @@
+#!/bin/sh /etc/rc.common
+# =============================================================
+# hw-accel —— Airoha AN7581 硬件卸载加速：能力探测 + 条件匹配 + 自动启用
+#
+# 背景（2026-11-29 真机 HG5382A / an7581 核实）：
+#   · NPU（airoha_npu.ko builtin，fw 1456.62）只服务 mt76 WED（WiFi 卸载），
+#     对以太/PON 转发本身不卸载。
+#   · 真正的转发卸载靠 PPE（airoha_eth 驱动内），PON 机型若平台设备
+#     *.ethernet 未注册、/sys/kernel/debug/airoha*/*/ppe 不存在，则
+#     firewall flow_offloading_hw=1 只是"空开关"——fw4 渲染 flags offload，
+#     内核实际回落软件 flowtable。
+#   · EIP93 kmod 在 hg5585f 机型 config 里缺失，/proc/crypto 无 eip93 driver。
+#
+# 本脚本每次开机重新探测，按"条件满足才开"的原则自动匹配：
+#   PPE 在位  -> flow_offloading=1 + flow_offloading_hw=1（真硬件卸载）
+#   PPE 缺失  -> flow_offloading=1（软件 flowtable）+ packet_steering=1（多核 RPS）
+#                并显式把 flow_offloading_hw=0，避免 fw4 渲染空 hw 标志误导排查
+#   有 mt7915e + WED 参数可写 -> wed_enable=Y（WiFi 硬件卸载）
+#   有 eip93 driver -> 无需动作（内核 crypto API 自动优先级 > 软件实现）
+#   fullcone 按 uci-defaults 99-wifi-npu-offload 固定值，这里不重复
+#
+# 顺序：START=18，早于 firewall(19)/network(20)，保证 fw4/packet_steering
+#   启动时读到的是探测后的配置。
+#
+# 用法：/etc/init.d/hw-accel enable && start；`hw-accel status` 查看探测结果。
+#   探测快照写 /tmp/hw-accel.state，供巡检脚本 router_monitor.py 采集。
+# =============================================================
+
+START=18
+STOP=90
+USE_PROCD=0
+
+STATE=/tmp/hw-accel.state
+TAG=hw-accel
+log() { logger -t "$TAG" "$@"; echo "[hw-accel] $@"; }
+
+has_ppe() {
+	# airoha_eth 平台设备注册 + debugfs ppe 目录任一命中即视为 PPE 在位
+	[ -n "$(ls -d /sys/devices/platform/*ethernet 2>/dev/null | head -1)" ] && return 0
+	[ -n "$(ls -d /sys/kernel/debug/airoha*/*/ppe 2>/dev/null | head -1)" ] && return 0
+	return 1
+}
+
+has_npu() {
+	[ -d /sys/module/airoha_npu ] || grep -q airoha_npu /lib/modules/"$(uname -r)"/modules.builtin 2>/dev/null
+}
+
+npu_fw() {
+	# dmesg 形如 "airoha-npu 1e900000.npu: NPU fw version: 1456.62"
+	dmesg 2>/dev/null | sed -n 's/.*NPU fw version: //p' | head -1
+}
+
+has_wifi_wed() {
+	[ -d /sys/module/mt7915e ] || return 1
+	[ -e /sys/module/mt7915e/parameters/wed_enable ]
+}
+
+has_eip93() {
+	grep -q "^driver.*eip93" /proc/crypto 2>/dev/null
+}
+
+set_fw() { # $1=key $2=value
+	local cur
+	cur="$(uci -q get firewall.@defaults[0]."$1")"
+	[ "$cur" = "$2" ] && return 0
+	uci -q set "firewall.@defaults[0].$1=$2"
+	uci -q commit firewall
+	log "firewall.$1: ${cur:-<unset>} -> $2"
+}
+
+apply_wifi_wed() {
+	local cur
+	cur="$(cat /sys/module/mt7915e/parameters/wed_enable 2>/dev/null)"
+	case "$cur" in
+	Y|y|1) return 0 ;;
+	esac
+	# 模块已加载后再写参数通常无效，仅在可写且当前非 Y 时尝试；失败只告警
+	if echo Y > /sys/module/mt7915e/parameters/wed_enable 2>/dev/null; then
+		log "mt7915e wed_enable: ${cur:-?} -> Y"
+	else
+		log "mt7915e wed_enable 不可在线写入（需 mt76 Makefile MODPARAMS 编译期注入，见 PON 仓 #43）"
+	fi
+}
+
+probe() {
+	local ppe=0 npu=0 fw="" wed=0 eip=0 cores
+	has_ppe && ppe=1
+	has_npu && npu=1
+	fw="$(npu_fw)"
+	has_wifi_wed && wed=1
+	has_eip93 && eip=1
+	cores="$(grep -c ^processor /proc/cpuinfo 2>/dev/null || echo 1)"
+
+	# ---- 转发卸载：按 PPE 在位与否自动匹配 ----
+	if [ "$ppe" = 1 ]; then
+		set_fw flow_offloading 1
+		set_fw flow_offloading_hw 1
+		# 硬件卸载时 packet_steering 交给 PPE，关掉避免双重分发
+		uci -q set network.globals.packet_steering=0
+	else
+		set_fw flow_offloading 1
+		set_fw flow_offloading_hw 0
+		# 无 PPE 时用多核 RPS 兜底：4 核比默认单核软中断分发明显更均匀
+		if [ "$cores" -gt 1 ]; then
+			uci -q set network.globals.packet_steering=1
+			# PON 侧 99-mt7916-cpu-affinity 在首启 disable 了该服务（PPE 在位时的设定）；
+			# 无 PPE 需要多核 RPS 时必须把服务拉回来，否则 uci 值不生效
+			[ -x /etc/init.d/packet_steering ] && { /etc/init.d/packet_steering enable; /etc/init.d/packet_steering start; }
+		else
+			uci -q set network.globals.packet_steering=0
+		fi
+	fi
+	uci -q commit network
+
+	# ---- WiFi WED ----
+	[ "$wed" = 1 ] && apply_wifi_wed
+
+	# ---- 快照 ----
+	{
+		echo "ppe=$ppe"
+		echo "npu=$npu"
+		echo "npu_fw=${fw:-none}"
+		echo "wed=$wed"
+		echo "eip93=$eip"
+		echo "cores=$cores"
+		echo "flow_offloading=$(uci -q get firewall.@defaults[0].flow_offloading)"
+		echo "flow_offloading_hw=$(uci -q get firewall.@defaults[0].flow_offloading_hw)"
+		echo "packet_steering=$(uci -q get network.globals.packet_steering)"
+		echo "updated=$(date '+%Y-%m-%d %H:%M:%S')"
+	} > "$STATE"
+
+	log "PPE=$ppe NPU=$npu(fw=${fw:-none}) WED=$wed EIP93=$eip cores=$cores -> " \
+	    "offload=$(uci -q get firewall.@defaults[0].flow_offloading)/hw=$(uci -q get firewall.@defaults[0].flow_offloading_hw) " \
+	    "steering=$(uci -q get network.globals.packet_steering)"
+}
+
+start() { probe; }
+
+status() {
+	echo "---- hw-accel 探测快照 ----"
+	cat "$STATE" 2>/dev/null || echo "(未运行，执行 /etc/init.d/hw-accel start)"
+	echo "---- fw4 flowtable 实际渲染 ----"
+	nft list flowtables 2>/dev/null | grep -E "table|flags|devices" | sed 's/^\t/  /'
+}

@@ -206,3 +206,23 @@ openssl speed -evp chacha20-poly1305
 - Release tag 固定为 `<机型>-<分支>`，每次覆盖，所以每个机型只有一份固件，不是「保留最近 N 份」。
 - NPU 只在三层路由模式生效，纯 AP 桥接时整机吞吐会掉到 2000 Mbps 左右。
 - `repository_dispatch` 触发时所有 choice 输入都是空，走的是各 env 的回退值。
+
+## 硬件卸载自动匹配（`/etc/init.d/hw-accel`）
+
+2026-11-29 真机核实（HG5382A，与 hg5585f-ct 同为 an7581）：NPU 只服务 mt76 WED（WiFi 卸载），**转发卸载靠 PPE**；PON 机型若 `airoha_eth` 平台设备未注册（`/sys/devices/platform/*ethernet` 不存在、无 `airoha*/*/ppe` debugfs），`firewall.flow_offloading_hw=1` 只是空开关——fw4 渲染 `flags offload`，内核实际回落软件 flowtable。
+
+因此不再在 uci-defaults 里盲开，改为 **每次开机探测、条件满足才启用**（`START=18`，早于 firewall/network）：
+
+| 探测项 | 判据 | 命中动作 |
+|---|---|---|
+| PPE 在位 | `platform/*ethernet` 或 `airoha*/*/ppe` 任一 | `flow_offloading=1 + flow_offloading_hw=1`，`packet_steering=0` |
+| PPE 缺失 | 上述都不命中 | `flow_offloading=1 + flow_offloading_hw=0`（不再渲染空 hw 标志），多核时 `packet_steering=1` 并恢复被 PON 侧 disable 的 packet_steering 服务 |
+| WiFi WED | `/sys/module/mt7915e/parameters/wed_enable` 可写 | 尝试写 `Y`；失败只告警（编译期注入见 PON 仓 mt76 MODPARAMS） |
+| EIP93 | `/proc/crypto` 有 eip93 driver | 仅记录；是否编入仍由 `opt_eip93` opt-in（见上节陷阱说明） |
+
+```sh
+/etc/init.d/hw-accel status   # 探测快照 + fw4 flowtable 实际渲染
+cat /tmp/hw-accel.state       # 供巡检脚本采集
+```
+
+`99-wifi-npu-offload` 现只固定 fullcone / fullcone6 并 `enable` 本服务，所有 an7581 机型统一启用（无硬件时自动降级，无副作用）。

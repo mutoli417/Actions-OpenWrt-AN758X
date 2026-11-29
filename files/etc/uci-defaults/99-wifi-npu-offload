@@ -1,8 +1,12 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
 #
-# HG5585F 系列：固定 NPU/PPE + MT7916 WED 流表卸载与 Fullcone NAT 开关。
-# feed 侧 firewall4 默认值可能关闭硬件卸载；这里按参考镜像强制四项，幂等可重复执行。
+# HG5585F 系列：固定 NAT 行为 + 启用硬件卸载自动匹配服务。
+#
+# 2026-11-29 调整：flow_offloading / flow_offloading_hw 不再在这里盲开。
+#   真机核实 PON 机型若 airoha_eth 未注册，hw=1 只是空开关；改由
+#   /etc/init.d/hw-accel 每次开机探测 PPE/NPU/WED/EIP93 后按条件启用，
+#   并写 /tmp/hw-accel.state 供巡检采集。本脚本只保留与硬件无关的固定项。
 
 . /lib/functions.sh
 
@@ -10,13 +14,14 @@ case "$(board_name)" in
 fiberhome,hg5585f-ct|\
 fiberhome,hg5585f-cu)
 	uci -q batch <<-EOF
-		set firewall.@defaults[0].flow_offloading='1'
-		set firewall.@defaults[0].flow_offloading_hw='1'
 		set firewall.@defaults[0].fullcone='1'
 		set firewall.@defaults[0].fullcone6='0'
 		commit firewall
 	EOF
 	;;
 esac
+
+# 所有 an7581 机型统一启用自动匹配（无硬件时脚本自行降级，不产生副作用）
+[ -x /etc/init.d/hw-accel ] && /etc/init.d/hw-accel enable
 
 exit 0
