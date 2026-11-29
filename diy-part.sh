@@ -90,7 +90,7 @@ ADD_LUCI_APP=true       # qwe-qaq/luci-app 仓库（monorepo）
 
 # FTTR 四件套只对 HM2004-DU 有意义（DEPENDS 带 @(TARGET_airoha_an7581)）。
 # workflow 把 PROFILE 导出为环境变量，非 2004 机型直接跳过，不白花 clone 时间。
-# ⚠ 不能默认成 h3c_hm2004-du：warm-cache.yml 也调本脚本却不设 PROFILE、也没有
+# ⚠ 不能默认成 h3c_hm2004-du：缓存预热（scope=toolchain-only）也调本脚本却不设 PROFILE、也没有
 #   私有仓库凭证，默认成 h3c 会去 clone 私有 feed 然后 "could not read Username"。
 FTTR_PROFILE="${PROFILE:-none}"
 
@@ -134,7 +134,7 @@ if [ "$ADD_LUCI_APP" = "true" ]; then
 fi
 
 # =========================================================
-# FTTR 后端三件套 ★HM2004-DU 专属，源 qwe-qaq/openwrt-fttr（私有）
+# FTTR 后端三件套 ★HM2004-DU 专属，源 LazuliKao/openwrt-fttr（私有；审计 M5 三处入口默认统一）
 # ⚠ 必须用裸 URL：凭证由 workflow 的 GIT_ASKPASS 注入，拼 token 会被 clone 打进日志。
 # ⚠ 该仓库是 feed 形态（根目录即包目录）。用户态 Rust 包已改名 openwrt-fttr，
 #   但源目录可能是 fttr / fttr-tools / h3c-fttr-tools，故按候选名探测后统一拷成
@@ -436,6 +436,8 @@ if [ ! -d "$FFI_DIR" ]; then
   else
     echo "::error::libffi 包定义下载失败 —— python3 的 _ctypes 会因缺 ffi.h 编译失败"
     rm -rf "$FFI_DIR"
+    # 审计 L8：硬依赖软失败会把报错推迟到 python3 编译期且指向错方向，失败即中止
+    exit 1
   fi
 else
   echo "已存在，跳过: $FFI_DIR"
@@ -941,7 +943,8 @@ grep -rl "NAS" feeds/luci --include='*.lua' 2>/dev/null \
 echo "🔒 强制禁用 passwall 系列..."
 if [ -f ".config" ]; then
   for pkg in luci-app-passwall luci-app-passwall2 luci-i18n-passwall-zh-cn xray-core; do
-    sed -i "/$pkg/d" .config 2>/dev/null || true
+    # 审计 L7：精确锚定整行符号，避免裸子串 sed 误删相似包名行
+    sed -i "/^CONFIG_PACKAGE_${pkg}=/d; /^# CONFIG_PACKAGE_${pkg} is not set/d" .config 2>/dev/null || true
     echo "# CONFIG_PACKAGE_$pkg is not set" >> .config || true
   done
   echo "✅ .config 已强制禁用 passwall 系列包"
@@ -978,11 +981,18 @@ echo "✅ IPTV 相关菜单位置调整完成"
 # ⚠ package/feeds 下全是符号链接，grep -r 不跟随；改用 feeds/ 真实目录。
 echo "🔍 搜索 LuCI 状态页固件版本行文件..."
 grep -rl "Firmware Version" feeds --include="*.js" 2>/dev/null | while IFS= read -r f; do
-  line_num=$(grep -n "Firmware Version" "$f" 2>/dev/null | head -1 | cut -d: -f1 || echo "")
-  if [ -n "$line_num" ]; then
-    sed -i "${line_num}d" "$f" || true
-    echo "✅ 已从 $f (JS) 中删除固件版本行 (第 $line_num 行)"
-  fi
+  # 审计 M7：成对删除 label+value —— label+value 同行时整行删；上游若把 label
+  #   拆成独立行（行尾逗号）则连下一行 value 一起删；下一行仍是 label（含 _( ）
+  #   时不吞，避免破坏 fields 数组配对导致概览页错位。
+  perl -i -ne '
+    if (/_\('"'"'Firmware Version'"'"'\)/) {
+      $skip_next = /_\('"'"'Firmware Version'"'"'\),\s*$/;
+      next;
+    }
+    if ($skip_next) { $skip_next = 0; next unless /_\(/; }
+    print;
+  ' "$f" || true
+  echo "✅ 已从 $f (JS) 中成对删除固件版本行"
 done || true
 
 grep -rl "Firmware Version" feeds --include="*.htm" --include="*.lua" 2>/dev/null | while IFS= read -r f; do
@@ -1026,24 +1036,28 @@ log() {
 # B-L8: 收窄匹配范围，只认 EIP93 / 硬件加密模块，避免裸匹配 "crypto" 命中内核通用 crypto 子系统。
 HW_MOD_RE='eip93|crypto_hw|crypto-hw'
 
-i=0
-while [ $i -lt 5 ]; do
-  if [ -d "/sys/class/crypto" ] || lsmod 2>/dev/null | grep -qE "$HW_MOD_RE"; then
-    break
-  fi
-  i=$((i + 1))
-  sleep 1
-done
+# 审计 L4：Linux 无 /sys/class/crypto（crypto 信息在 /proc/crypto），旧判据在
+#   非 EIP93 机型恒不成立、每次首启白等 5 秒。改判据为 /proc/crypto + lsmod；
+#   /lib/modules 无模块文件（硬件不支持）时直接跳过等待。
+if [ -n "$(find /lib/modules -name 'crypto-hw-eip93.ko*' 2>/dev/null | head -1)" ]; then
+  i=0
+  while [ $i -lt 5 ]; do
+    if lsmod 2>/dev/null | grep -qE "$HW_MOD_RE" || grep -qi "eip93" /proc/crypto 2>/dev/null; then
+      break
+    fi
+    i=$((i + 1))
+    sleep 1
+  done
+fi
 
 if lsmod 2>/dev/null | grep -qE "$HW_MOD_RE"; then
   log "✅ EIP93 硬件加密驱动已加载"
-  if [ -d "/sys/class/crypto" ]; then
-    hw_algs=$(ls /sys/class/crypto/ 2>/dev/null | grep -i "aes\|des\|sha" | head -5)
-    log "硬件加速算法: $hw_algs"
-  fi
   if [ -r "/proc/crypto" ]; then
-    hw_count=$(grep -c "driver" /proc/crypto 2>/dev/null || echo 0)
-    log "内核加密算法总数: $hw_count"
+    hw_algs=$(grep -i "driver" /proc/crypto 2>/dev/null | grep -i "aes\|des\|sha" | head -5 | tr '\n' ' ')
+    log "硬件加速算法: ${hw_algs:-无}"
+    # 审计 L4：grep -c 无匹配时自身输出 0，旧 || echo 0 会叠出双 0
+    hw_count=$(grep -c "driver" /proc/crypto 2>/dev/null)
+    log "内核加密算法总数: ${hw_count:-0}"
   fi
 else
   log "⚠️  EIP93 驱动未加载，尝试手动加载..."

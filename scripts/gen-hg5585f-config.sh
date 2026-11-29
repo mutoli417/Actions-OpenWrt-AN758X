@@ -16,9 +16,12 @@ esac
 
 echo "== 生成配置: $DEVICE =="
 
-# B-M11: subtarget 不再写死 an7581。先从现有 .config 读取已选 subtarget
-#   （an7581 / an7583 …），读不到再回退 an7581，避免 7583 机型套错 an7581 目录。
-SUBTARGET="$(grep -m1 '^CONFIG_TARGET_SUBTARGET=' .config 2>/dev/null | cut -d= -f2 | tr -d '\"')"
+# B-M11: subtarget 不再写死 an7581。
+# 审计 L3（H3 同根因）：本脚本跑在 defconfig 前，.config 无派生符号
+#   CONFIG_TARGET_SUBTARGET，旧读法恒回退 an7581。改读 workflow 的 $SOC，
+#   读不到再读选择符号，最后才回退 an7581。
+SUBTARGET="${SOC:-}"
+[ -n "$SUBTARGET" ] || SUBTARGET="$(sed -n 's/^CONFIG_TARGET_airoha_\(an7581\|an7583\|en7523\)=y$/\1/p' .config 2>/dev/null | head -1)"
 SUBTARGET="${SUBTARGET:-an7581}"
 echo "  subtarget: $SUBTARGET"
 

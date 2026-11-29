@@ -45,8 +45,10 @@ if [ "$uptime_s" -lt "$IGNORE_SECS" ]; then
 fi
 
 port_listening() {
-	grep -q ":$PORT_HEX" /proc/net/udp 2>/dev/null && return 0
-	grep -q ":$PORT_HEX" /proc/net/tcp 2>/dev/null && return 0
+	# 审计 L5：精确匹配本地地址列的端口后缀 + 状态，避免子串命中远端端口/更长十六进制；
+	#   UDP 绑定套接字状态 07，TCP 须 LISTEN(0A)。
+	awk -v p=":$PORT_HEX" '$2 ~ p"$" && $4 == "07" { f = 1 } END { exit !f }' /proc/net/udp 2>/dev/null && return 0
+	awk -v p=":$PORT_HEX" '$2 ~ p"$" && $4 == "0A" { f = 1 } END { exit !f }' /proc/net/tcp 2>/dev/null && return 0
 	return 1
 }
 

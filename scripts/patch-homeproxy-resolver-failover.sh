@@ -119,9 +119,13 @@ prev_dns && /^};$/ {
   next
 }
 
+# 审计 M8：段跟踪 —— C/D 锚点只允许在 config.dns.rules 的 push 块内命中，
+#   旧版全文件匹配会误命中 route 规则里同名 rule_set，重复注入整段 race。
+/push\(config\.dns\.rules,/ { in_dns = 1 }
+
 # Hunk C：proxy-domain 境外查询三路并行 race（evaluate/respond+race）
 # 锚点：proxy-domain -> main-dns 的 route 规则块，在其闭合 }); 之后注入
-/server: 'main-dns'$/ { pending_race = 1; print; next }
+in_dns && /server: 'main-dns'$/ { pending_race = 1; print; next }
 pending_race && /\}\);$/ {
   print
   print ""
@@ -172,11 +176,12 @@ pending_race && /\}\);$/ {
   print "\t\t\t\trace: true"
   print "\t\t\t});"
   pending_race = 0
+  in_dns = 0
   next
 }
 
 # Hunk D：geosite-noncn 最终境外查询三路 race，全败回落国内直连 UDP china-dns
-/rule_set: 'geosite-cn',?$/ { pending_g = 1; print; next }
+in_dns && /rule_set: 'geosite-cn',?$/ { pending_g = 1; print; next }
 pending_g && /\}\);$/ {
   print
   print ""
@@ -227,8 +232,12 @@ pending_g && /\}\);$/ {
   print "\t\t\tserver: 'china-dns'"
   print "\t\t});"
   pending_g = 0
+  in_dns = 0
   next
 }
+
+# 审计 M8：dns.rules push 块闭合即退出段跟踪（注入规则优先于本规则处理闭合行）
+in_dns && /\}\);$/ { in_dns = 0; print; next }
 
 { print }
 AWK
@@ -270,6 +279,13 @@ AWK
   [ "$hit_c" -ne 1 ]    && { echo "::error::Hunk C (evaluate/respond overseas DNS race) 未命中 $F"; RC=1; }
   [ "$hit_d" -ne 1 ]    && { echo "::error::Hunk D (non-CN DNS race) 未命中 $F"; RC=1; }
   [ "$hit_d2" -ne 1 ]   && { echo "::error::Hunk D (china-dns fallback route) 未命中 $F"; RC=1; }
+
+  # 审计 M8：注入计数断言 —— 锚点若重复命中会整段重复注入 race 规则，
+  #   evaluate tag 重复可致 sing-box check 拒绝，故精确断言各注入 1 次。
+  cnt_c=$(grep -c "tag: 'odns-1'" "$F" || true)
+  cnt_d=$(grep -c "tag: 'odns-n1'" "$F" || true)
+  [ "$cnt_c" = "1" ] || { echo "::error::Hunk C 注入计数=$cnt_c（期望 1），疑似锚点重复命中 $F"; RC=1; }
+  [ "$cnt_d" = "1" ] || { echo "::error::Hunk D 注入计数=$cnt_d（期望 1），疑似锚点重复命中 $F"; RC=1; }
   if [ "$hit_a" -ne 1 ] || [ "$hit_b_ep" -ne 1 ] || [ "$hit_b_ob" -ne 1 ] || [ "$hit_c" -ne 1 ] || [ "$hit_d" -ne 1 ] || [ "$hit_d2" -ne 1 ]; then
     echo "::error::$F 存在未命中锚点，请核对上游 generate_client.uc 是否重构"
   fi

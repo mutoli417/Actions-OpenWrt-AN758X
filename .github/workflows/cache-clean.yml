@@ -131,9 +131,11 @@ jobs:
                   LAST="$p"
                   echo "  ✅ 保留 $name"
                 fi
+              # 审计 L6：与 scripts/cache-roll.jq 同一排序口径 —— 解析为 Unix
+              #   时间戳再排，避免 createdAt 字符串格式/时区变化时排序错乱
               done < <(gh release view "$CACHE_RELEASE" -R "$GITHUB_REPOSITORY" \
-                         --json assets -q '.assets[] | "\(.createdAt) \(.name)"' \
-                       | sort -r | awk '{print $2}')
+                         --json assets -q '.assets[] | "\(.createdAt | (fromdateiso8601? // .)) \(.name)"' \
+                       | sort -rn | awk '{print $2}')
               echo "删除 $DELETED 个，失败 $FAILED 个"
               ;;
 
