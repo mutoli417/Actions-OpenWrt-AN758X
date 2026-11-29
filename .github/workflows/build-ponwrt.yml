@@ -66,7 +66,7 @@ on:
       profile:
         description: '机型 profile (all=全机型编译)'
         required: true
-        default: 'fiberhome_an4475-g2'
+        default: 'fiberhome_hg5585f-ct'
         type: choice
         options:
           - fiberhome_hg5585f-cu
@@ -209,9 +209,11 @@ jobs:
           # 用「年+周」做缓存版本号：用 run_id 会每轮存一份新副本，刷爆 10GB 配额
           echo "week=$(date +%Y%W)" >> "$GITHUB_OUTPUT"
 
-          # AN4475-G2 的板级支持只在 qwe-qaq/ponwrt（source=fork）
+          # AN4475-G2 的板级支持只在 fork（mutoli417/ponwrt，source=fork）
+          # 审计 M1：默认 source=pbs05 时该 profile 必失败，守卫升级为硬阻断
           if [ "$PROFILE" = "fiberhome_an4475-g2" ] && [ "${SOURCE}" != "fork" ]; then
-            echo "::warning::AN4475-G2 的板级支持在 qwe-qaq/ponwrt（source=fork），当前 ${SOURCE} 尚无该 profile；请把 source 选为 fork"
+            echo "::error::AN4475-G2 的板级支持在 mutoli417/ponwrt（source=fork），当前 ${SOURCE} 无该 profile；请把 source 选为 fork 后重试"
+            exit 1
           fi
 
           if [ "$PROFILE" != "all" ]; then
@@ -263,18 +265,18 @@ jobs:
           sudo mkswap /swapfile && sudo swapon /swapfile
 
           # --- 安装编译依赖 ---
+          # 审计 M2：ubuntu-24.04（Python 3.12）已无 python3-distutils，旧版 apt
+          #   遇未知包整行失败又被 || true 吞掉，所列依赖一个没装。移除 distutils
+          #   并让失败可见；权威依赖安装仍为下方 immortalwrt 官方脚本。
           sudo -E apt-get -yqq update
           sudo -E apt-get -yqq install build-essential clang llvm dwarves \
-            libssl-dev libelf-dev bc flex bison python3 python3-distutils \
+            libssl-dev libelf-dev bc flex bison python3 \
             xz-utils tar unzip zip zstd dos2unix ccache gettext \
-            rsync file wget curl git subversion 2>/dev/null || true
+            rsync file wget curl git subversion
 
-          # 优先用入仓脚本，避免 curl|bash 的供应链风险
-          if [ -x "$GITHUB_WORKSPACE/scripts/init_build_environment.sh" ]; then
-            bash "$GITHUB_WORKSPACE/scripts/init_build_environment.sh" || true
-          else
-            sudo bash -c 'bash <(curl -sL https://build-scripts.immortalwrt.org/init_build_environment.sh)' || true
-          fi
+          # 审计 M2：scripts/init_build_environment.sh 从未入仓，「优先入仓脚本」
+          #   是死分支；删除并如实注释：依赖安装走 immortalwrt 官方脚本。
+          sudo bash -c 'bash <(curl -sL https://build-scripts.immortalwrt.org/init_build_environment.sh)'
 
           sudo -E apt-get -yqq autoremove --purge
           sudo -E apt-get -yqq clean
@@ -502,18 +504,24 @@ jobs:
           # 日志脱敏：URL 里的 user:token@ 一律替换成 ***@
           sanitize() { sed -E 's#://[^@/]+@#://***@#g'; }
 
-          # 1) 选凭证：App 安装令牌 > PAT Secret
-          if [ -n "${APP_TOKEN}" ]; then
-            TOKEN="${APP_TOKEN}"; SRC="GitHub App 安装令牌"
-          elif [ "${HAS_APP_CREDS}" = "true" ] && [ "${{ steps.probe.outputs.need_token }}" = "true" ]; then
-            echo "::warning::App 凭证已配置，但令牌申请失败（见上一步日志）。"
+          # 1) 选凭证：App 安装令牌 > PAT Secret。
+          #    先按优先级取到非空 TOKEN，再单独告警 App 失败——
+          #    旧版 elif 互斥链会在 App 申请失败时吞掉 PAT 回退分支（审计 H1）。
+          TOKEN=""; SRC=""
+          if   [ -n "${APP_TOKEN}" ];        then TOKEN="${APP_TOKEN}";        SRC="GitHub App 安装令牌"
+          elif [ -n "${SEC_TOKEN}" ];        then TOKEN="${SEC_TOKEN}";        SRC="Secret PRIVATE_REPO_TOKEN"
+          elif [ -n "${SEC_TOKEN_LEGACY}" ]; then TOKEN="${SEC_TOKEN_LEGACY}"; SRC="Secret FTTR_TOKEN（旧名）"
+          fi
+          if [ -z "${APP_TOKEN}" ] && [ "${HAS_APP_CREDS}" = "true" ]; then
+            if [ -n "$TOKEN" ]; then
+              echo "::warning::App 凭证已配置但令牌申请失败（见上一步日志），已回退到 PAT。"
+            else
+              echo "::warning::App 凭证已配置但令牌申请失败，且无可用 PAT。"
+            fi
             echo "  最常见原因：App 的 Install App → Only select repositories 里没勾上探测判定为私有的仓库，"
-            echo "  或 repositories 白名单混进了未安装的仓库（HTTP 422）。回退到 PAT。"
-          elif [ -n "${SEC_TOKEN}" ]; then
-            TOKEN="${SEC_TOKEN}"; SRC="Secret PRIVATE_REPO_TOKEN"
-          elif [ -n "${SEC_TOKEN_LEGACY}" ]; then
-            TOKEN="${SEC_TOKEN_LEGACY}"; SRC="Secret FTTR_TOKEN（旧名）"
-          else
+            echo "  或 repositories 白名单混进了未安装的仓库（HTTP 422）。"
+          fi
+          if [ -z "$TOKEN" ]; then
             echo "::error::探测到私有仓库，但没有任何可用凭证（GitHub App / PRIVATE_REPO_TOKEN / FTTR_TOKEN 全空）。"
             echo "  推荐：Secrets 配 PRIVATE_SOURCE_APP_ID + PRIVATE_SOURCE_APP_PRIVATE_KEY"
             echo "        （GitHub App 装到下面标为 private 的仓库，Permissions → Contents: Read-only）"
@@ -1597,25 +1605,10 @@ jobs:
           # 必须绝对路径：bin 是指向 /workdir 的符号链接，upload-artifact 遍历符号链接不可靠
           path: ${{ env.BUILD_ROOT }}/openwrt/bin
 
-      # 清空生成的 apk 软件源配置（第三方固件，官方源不可用，避免首启自动联网拉源）。
-      - name: Clear apk sources (third-party firmware)
-        if: steps.compile.outputs.status == 'success'
-        run: |
-          cd "$BUILD_ROOT/openwrt"
-
-          echo "🔍 清空 apk 软件源配置（第三方固件，官方源不可用）..."
-
-          find bin/ -name "*.list" -o -name "*.repositories" 2>/dev/null | while read f; do
-            echo "  📄 清空: $f"
-            > "$f"
-          done
-
-          find bin/targets/ -path "*/etc/apk/*" -type f 2>/dev/null | while read f; do
-            echo "  📄 清空: $f"
-            > "$f"
-          done
-
-          echo "✅ apk 源已清空"
+      # 审计 M3：旧「Clear apk sources」步骤 find bin/ 匹配不到 apk 索引
+      #   （packages.adb）与 files/ 覆盖层里的源，实际无效；且与 diy-part.sh
+      #   阶段二写入镜像的 USTC 6 源意图冲突。决策：保留 USTC 源（国内首启可用），
+      #   删除该无效步骤。
 
       - name: Organize files
         id: organize

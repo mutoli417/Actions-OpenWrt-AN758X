@@ -887,12 +887,23 @@ if [ -f "$BANNER" ]; then
 fi
 
 # apk 软件包源：默认中科大 USTC，双路径兼容
-# B-H2: targets 子目录（an7581/an7583…）与架构（aarch64_cortex-a53…）不再写死，
-#   从已加载的 .config 推导；读不到再回退 an7581 / aarch64_cortex-a53，避免 7583 机型套错源。
-APK_SUBTARGET="$(grep -m1 '^CONFIG_TARGET_SUBTARGET=' .config 2>/dev/null | cut -d= -f2 | tr -d '\"')" || true
+# B-H2: targets 子目录（an7581/an7583…）与架构（aarch64_cortex-a53…）不再写死。
+# 审计 H3：阶段二跑在 make defconfig 之前，种子 .config 只有选择符号
+#   （CONFIG_TARGET_airoha_an7583=y 等），没有派生字符串符号
+#   CONFIG_TARGET_SUBTARGET / CONFIG_TARGET_ARCH_PACKAGES，旧读法恒回退 an7581，
+#   an7583 机型会套错 targets 源。改读 workflow Resolve 已按机型校正的 $SOC，
+#   读不到再读选择符号，最后才回退。
+APK_SUBTARGET="${SOC:-}"
+[ -n "$APK_SUBTARGET" ] || APK_SUBTARGET="$(sed -n 's/^CONFIG_TARGET_airoha_\(an7581\|an7583\|en7523\)=y$/\1/p' .config 2>/dev/null | head -1)"
 APK_SUBTARGET="${APK_SUBTARGET:-an7581}"
 APK_ARCH="$(grep -m1 '^CONFIG_TARGET_ARCH_PACKAGES=' .config 2>/dev/null | cut -d= -f2 | tr -d '\"')" || true
-APK_ARCH="${APK_ARCH:-aarch64_cortex-a53}"
+if [ -z "$APK_ARCH" ]; then
+  # 与 PON target.mk CPU_TYPE 对齐：an7581/an7583=cortex-a53，en7523=cortex-a7
+  case "$APK_SUBTARGET" in
+    en7523) APK_ARCH="arm_cortex-a7" ;;
+    *)      APK_ARCH="aarch64_cortex-a53" ;;
+  esac
+fi
 echo "  apk targets=airoha/${APK_SUBTARGET} arch=${APK_ARCH}"
 
 mkdir -p files/etc/apk/repositories.d

@@ -7,9 +7,12 @@
 #     下的 geoip-cn / geosite-cn / geosite-noncn，保持分流名单新鲜。
 #
 #   可靠性：
-#     - 双 jsdelivr 镜像（fastly / cdn）依次尝试；直连失败再走本机 mixed
-#       代理 127.0.0.1:5330 出站，绕开路由器本地 IPv6 链路被重置导致的
-#       SSL EOF / 0 字节问题。
+#     - 双 jsdelivr 镜像（fastly / cdn）依次尝试，wget/uclient-fetch 均 -4
+#       强制 IPv4，绕开路由器本地 IPv6 链路被重置导致的 SSL EOF / 0 字节。
+#     - 审计 M4：旧版「直连失败走 127.0.0.1:5330 代理」第二轮无效——busybox
+#       wget 与 uclient-fetch 都不认 http_proxy/https_proxy 环境变量，实际又
+#       直连一遍。设备未编入 curl/GNU wget，无可用代理下载器，故删除该轮，
+#       如实仅直连；失败保留旧规则集，由 cron 下周期重试。
 #     - 下载到临时文件，校验体积 >= 1000 字节且文件头为 SRS 魔数；任一
 #       校验失败都不覆盖旧文件，保留可用规则集。
 #     - 与现网文件逐字节比对，无变化不替换；确有变化才重启 homeproxy
@@ -23,7 +26,6 @@ set -u
 
 RULE_DIR="/etc/homeproxy/ruleset"
 MIN_SIZE=1000
-PROXY="http://127.0.0.1:5330"
 LOG_TAG="homeproxy-ruleset"
 
 log() {
@@ -64,21 +66,11 @@ update_one() {
 	tmp="$RULE_DIR/.$name.tmp"
 	ok=0
 
-	# 第一轮：直连各镜像
+	# 第一轮：直连各镜像（-4 强制 IPv4，见头部审计 M4 说明：仅直连）
 	for url in "$@"; do
 		rm -f "$tmp"
 		if dl "$url" "$tmp" && valid "$tmp"; then ok=1; break; fi
 	done
-
-	# 第二轮：直连不通时走本机 mixed 代理出站
-	if [ "$ok" = 0 ]; then
-		for url in "$@"; do
-			rm -f "$tmp"
-			if http_proxy="$PROXY" https_proxy="$PROXY" dl "$url" "$tmp" && valid "$tmp"; then
-				ok=1; break
-			fi
-		done
-	fi
 
 	if [ "$ok" = 1 ]; then
 		if [ -f "$RULE_DIR/$name" ] && cmp -s "$tmp" "$RULE_DIR/$name"; then

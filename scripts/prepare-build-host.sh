@@ -147,12 +147,12 @@ else
 fi
 
 # ===============================================================
-# 4. ccache —— 长期累计
+# 4. ccache —— 完全交给 workflow「Setup ccache (opt-in)」管理
+#    （USE_CCACHE=true 才启用，并带补装/校验兜底）。
+#    审计 H2：旧版裸 grep 'CONFIG_CCACHE' 恒命中 configs 注释行，
+#    prebuilt 模式被偷偷强开 ccache，与 USE_CCACHE=false 矛盾，
+#    旧缓存恢复缺 ccache 二进制时可致 Error 127。已删除强开段。
 # ===============================================================
-if grep -q 'CONFIG_CCACHE' .config 2>/dev/null; then
-  set_cfg CONFIG_CCACHE "y"
-  log "ccache : ✅ 已启用"
-fi
 
 log ""
 log "===== 汇总 ====="
