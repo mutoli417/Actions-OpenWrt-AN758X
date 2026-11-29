@@ -94,20 +94,65 @@ ADD_LUCI_APP=true       # qwe-qaq/luci-app 仓库（monorepo）
 #   私有仓库凭证，默认成 h3c 会去 clone 私有 feed 然后 "could not read Username"。
 FTTR_PROFILE="${PROFILE:-none}"
 
+# 第三方依赖锁定表：url/<40 位 commit>。命中则按 commit 浅拉，保证同一份仓库
+# 两次构建拿到完全相同的代码；未命中（例如私有仓库换了 PRIVATE_REPO）自动回退
+# 到分支 HEAD，并在日志和 CI Summary 里标成「未锁定」，不阻断构建。
+PKGS_LOCK="${GITHUB_WORKSPACE:-.}/scripts/pkgs.lock"
+CLONE_FAILS=0
+PIN_OK=0
+PIN_FALLBACK=""
+
+pkgs_pin() {  # pkgs_pin <url> -> sha / 无则返回 1
+  local sha
+  [ -r "$PKGS_LOCK" ] || return 1
+  sha=$(sed 's/#.*//' "$PKGS_LOCK" 2>/dev/null | awk -v u="$1" '$1==u {print $2; exit}')
+  [ -n "$sha" ] || return 1
+  echo "$sha"
+}
+
 clone() {  # clone <url> <dir> [branch]
-  local url="$1" dir="$2" br="$3"
-  [ -d "$dir" ] && { echo "已存在，跳过: $dir"; return 0; }
-  echo "--- git clone $url -> $dir ---"
-  if [ -n "$br" ]; then
-    git clone --depth 1 -b "$br" "$url" "$dir" 2>&1 | tail -3
+  local url="$1" dir="$2" br="$3" sha rc log
+  [ -e "$dir" ] && { echo "已存在，跳过: $dir"; return 0; }
+
+  sha="$(pkgs_pin "$url" 2>/dev/null)" || sha=""
+  if [ -n "$sha" ]; then
+    echo "--- git fetch $url @ ${sha:0:12} (pinned) -> $dir ---"
+    rm -rf "$dir"; mkdir -p "$dir"
+    if ( cd "$dir" && git init -q . && git remote add origin "$url" \
+         && git fetch -q --depth 1 origin "$sha" && git checkout -q FETCH_HEAD ); then
+      echo "✅ 克隆成功(锁定 ${sha:0:12}): $dir"
+      PIN_OK=$((PIN_OK + 1))
+      return 0
+    fi
+    echo "::warning::锁定 commit ${sha:0:12} 拉取失败，回退分支 $br（产物不可复现）"
+    rm -rf "$dir"
+    PIN_FALLBACK="$PIN_FALLBACK ${url##*/}"
   else
-    git clone --depth 1 "$url" "$dir" 2>&1 | tail -3
+    PIN_FALLBACK="$PIN_FALLBACK ${url##*/}"
   fi
-  if [ -d "$dir" ]; then
-    echo "✅ 克隆成功: $dir"
+
+  echo "--- git clone $url -> $dir ---"
+  log="$(mktemp)"
+  # 不用 | tail：管道会吞掉 git 的退出码，半成品目录随后被 -d 判成成功。
+  if [ -n "$br" ]; then
+    git clone --depth 1 -b "$br" "$url" "$dir" >"$log" 2>&1; rc=$?
+  else
+    git clone --depth 1 "$url" "$dir" >"$log" 2>&1; rc=$?
+  fi
+  tail -3 "$log"; rm -f "$log"
+  if [ "$rc" -ne 0 ]; then
+    echo "::error::git clone 失败 (exit $rc): $url"
+    rm -rf "$dir"
+    CLONE_FAILS=$((CLONE_FAILS + 1))
+    return 1
+  fi
+  if [ -d "$dir/.git" ]; then
+    echo "✅ 克隆成功(分支 $br，未锁定): $dir"
     return 0
   fi
-  echo "::error::克隆失败: $url"
+  echo "::error::克隆后 $dir 不是完整 git 工作树"
+  rm -rf "$dir"
+  CLONE_FAILS=$((CLONE_FAILS + 1))
   return 1
 }
 # =========================================================
@@ -632,6 +677,25 @@ if [ -n "$(ls -A "$PKG_DIR" 2>/dev/null)" ]; then
   [ -n "$INDEX_MISS" ] && echo "::warning::部分可选包未进入索引（不影响必装插件）:$INDEX_MISS"
 else
   echo "未启用任何第三方插件"
+fi
+# 依赖锁定体检：锁定数 / 回退分支的包名；任何 clone 真失败都让本阶段失败，
+# 避免「目录半成品 → defconfig 静默剔除 → 产出缺功能固件」这类无声事故。
+echo "--- 依赖锁定: pinned=${PIN_OK} fallback=${PIN_FALLBACK:-none} ---"
+if [ -f "${GITHUB_STEP_SUMMARY:-/dev/null}" ] && [ -w "${GITHUB_STEP_SUMMARY:-/dev/null}" ]; then
+  {
+    echo "### 第三方依赖锁定情况"
+    echo ""
+    echo "- 按 commit 锁定: ${PIN_OK}"
+    echo "- 回退分支 HEAD（不可复现）:${PIN_FALLBACK:-none}"
+    echo ""
+    echo "\`\`\`"
+    sed 's/#.*//' "$PKGS_LOCK" 2>/dev/null | awk 'NF {printf "%s %s\n", substr($2,1,12), $1}'
+    echo "\`\`\`"
+  } >> "${GITHUB_STEP_SUMMARY}"
+fi
+if [ "${CLONE_FAILS:-0}" -gt 0 ]; then
+  echo "::error::阶段一有 ${CLONE_FAILS} 个第三方仓库拉取失败，产物会缺功能，终止构建"
+  exit 1
 fi
 echo "🎉 diy-part.sh 阶段一 执行完毕"
 fi

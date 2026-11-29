@@ -1,0 +1,23 @@
+# 第三方依赖锁定表 —— diy-part.sh 阶段一的 clone() 按此文件浅拉指定 commit。
+# 格式: <url> <40 位 commit>   # 说明（注释可省略）
+# 未列出的 url（例如换成自己的 PRIVATE_REPO / FTTR_PKG_REPO）自动回退分支 HEAD，
+# 日志与 CI Summary 会标成「回退分支 HEAD（不可复现）」，不阻断构建。
+# 升级依赖：把第二列换成新 commit 即可；不要用分支名。
+https://github.com/LazuliKao/openwrt-fttr c9f1cb38ac2ef7bc507b571ae3815d982d26e390        # FTTR feed
+https://github.com/LazuliKao/luci-app-fttr c4e5f8c195fe94fa0b81cda0be0fda68bb03623e         # luci-app-fttr
+https://github.com/qwe-qaq/luci-app 2e95bd7355a3e50692dafad56592776a10ba081c                   # natmode/pon-status/igmpproxy/ledpanel
+https://github.com/luanmuc/luci-app-airoha-npu 078003a6eba2bd26e0eb042395000eeba214a667          # v1.3.0，patch-airoha-npu-safety.py 的锚点基于此版本
+https://github.com/Openwrt-Passwall/openwrt-passwall 447fc03789fea3596c6d94ef8bd44d19791302e6   # 仅拷 luci-app-passwall
+https://github.com/vernesong/OpenClash e553e82e01c697aefbe1555261a503f425e00ccd                 # master
+https://github.com/sbwml/luci-app-mosdns a8a6caffe04167dbb17407a63463eb4ce7243873              # v5 分支
+https://github.com/sirpdboy/luci-app-lucky 31f068051de9798c0fb8f3e1d8e32310b4063e5d            # 仅 luci 前端
+https://github.com/asvow/luci-app-tailscale 534eb3f3acba24dac4e6fee9fa33049b004ef121           # 仅 luci 前端
+https://github.com/sbwml/luci-app-openlist2 de2ebbe393a8f4feba533e9e821d0c2a05786d3f           # 仅 luci 前端
+https://github.com/pymumu/luci-app-smartdns 8f0c70281189fbdc1cd102bc134c1f6cac3a4640            # 仅 luci 前端
+https://github.com/LazuliKao/luci-theme-fluent a3845cad51fa67f511a8a15c8e070989c395a343        # Argon 之外的备用主题
+https://github.com/EasyTier/luci-app-easytier 9c51d3f8d2bfcefd039f2ff2354c6a7674293a06         # 仅 luci 前端
+https://github.com/sirpdboy/luci-app-poweroffdevice 8f53359c3234c7c398b846b5425f9b0b017c03ec   # 仅 luci 前端
+https://github.com/isalikai/luci-app-owq-wol 06a6fbf2996671516d5257e01d497b8803c45d89          # 关机/唤醒
+https://github.com/sirpdboy/luci-app-taskplan babd67a496a592ad9bd625fbc08db804cff45ab9         # 计划任务界面
+https://github.com/sirpdboy/luci-app-watchdog 4c0ad625c7385c20e53aca9bcb78fa4ba518991c         # 看门狗界面
+https://github.com/destan19/OpenAppFilter 0814b87f57181ef238b9a21604c999e98de73cf2            # 应用过滤
