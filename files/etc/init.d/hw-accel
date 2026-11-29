@@ -35,13 +35,27 @@ log() { logger -t "$TAG" "$@"; echo "[hw-accel] $@"; }
 
 has_ppe() {
 	# 判据（2026-11-29 真机 HG5382A 复核）：
-	#   · airoha_eth 平台设备 1fb50000.ethernet 注册即驱动已 probe
-	#   · PPE 流表 debugfs：6.19 回移补丁后挂在 /sys/kernel/debug/ppe/entries，
-	#     旧布局为 /sys/kernel/debug/airoha/<dev>/ppe/，两者任一命中
-	[ -e /sys/kernel/debug/ppe/entries ] && return 0
+	#   · PPE 流表 debugfs：6.19 回移补丁后挂在 /sys/kernel/debug/ppe/，
+	#     旧布局为 /sys/kernel/debug/airoha/<dev>/ppe/，两者任一可读即算在位。
+	#   · 不再把「platform/*ethernet 注册」当作在位证据：那只能证明驱动 probe 过，
+	#     证明不了 PPE/FOE 可编程；debugfs 未挂载时会据此误开 flow_offloading_hw，
+	#     渲染出空的 hw 卸载标志。驱动在位改为只记日志、写入 state。
+	[ -r /sys/kernel/debug/ppe/config ] && return 0
+	[ -r /sys/kernel/debug/ppe/entries ] && return 0
 	[ -n "$(ls -d /sys/kernel/debug/airoha*/*/ppe 2>/dev/null | head -1)" ] && return 0
-	[ -n "$(ls -d /sys/devices/platform/*ethernet 2>/dev/null | head -1)" ] && return 0
 	return 1
+}
+
+ppe_driver_present() {
+	[ -n "$(ls -d /sys/devices/platform/*ethernet 2>/dev/null | head -1)" ]
+}
+
+ppe_npu_attached() {
+	# PPE 与 NPU 的真实绑定关系写在 ppe/config 首行（npu_attached: 1）。
+	# 这是「NPU 是否真的在服务 PPE」唯一可直接观测的证据，比只看驱动加载更准确。
+	local v
+	v="$(sed -n 's/^npu_attached:[[:space:]]*//p' /sys/kernel/debug/ppe/config 2>/dev/null | head -1)"
+	echo "${v:-unknown}"
 }
 
 # PPE 硬件流表指标：FOE 总条目 / 已绑定（BND）条目；无 debugfs 时输出空
@@ -105,8 +119,10 @@ set_fw() { # $1=key $2=value
 
 probe() {
 	local ppe=0 npu=0 fw="" wed=0 eip=0 cores ppe_stat=""
-	local wed_param wed_driver=0 wifi_phys wifi_disabled
+	local wed_param wed_driver=0 wifi_phys wifi_disabled npu_attached driver_only=0
 	has_ppe && ppe=1
+	if [ "$ppe" = 0 ] && ppe_driver_present; then driver_only=1; fi
+	npu_attached="$(ppe_npu_attached)"
 	has_npu && npu=1
 	fw="$(npu_fw)"
 	wed_param="$(wifi_wed_param)"
@@ -141,7 +157,9 @@ probe() {
 	{
 		echo "ppe=$ppe"
 		echo "ppe_stat=${ppe_stat:-n/a}"
+		echo "ppe_driver_only=$driver_only"
 		echo "npu=$npu"
+		echo "npu_attached=${npu_attached:-unknown}"
 		echo "npu_fw=${fw:-none}"
 		echo "wed=$wed"
 		echo "wed_param=${wed_param:-unknown}"
@@ -156,7 +174,10 @@ probe() {
 		echo "updated=$(date '+%Y-%m-%d %H:%M:%S')"
 	} > "$STATE"
 
-	log "PPE=$ppe(${ppe_stat:-n/a}) NPU=$npu(fw=${fw:-none}) WED=$wed(param=$wed_param driver=$wed_driver) WiFi=phys$wifi_phys/disabled$wifi_disabled EIP93=$eip cores=$cores -> " \
+	if [ "$driver_only" = 1 ]; then
+		log "PPE debugfs 不可读（debugfs 未挂载？），按无 PPE 处理，hw 卸载不开：$(ls -d /sys/devices/platform/*ethernet 2>/dev/null | head -1)"
+	fi
+	log "PPE=$ppe(${ppe_stat:-n/a}) NPU=$npu(fw=${fw:-none} attached=${npu_attached:-unknown}) WED=$wed(param=$wed_param driver=$wed_driver) WiFi=phys$wifi_phys/disabled$wifi_disabled EIP93=$eip cores=$cores -> " \
 	    "offload=$(uci -q get firewall.@defaults[0].flow_offloading)/hw=$(uci -q get firewall.@defaults[0].flow_offloading_hw) " \
 	    "steering=$(uci -q get network.globals.packet_steering)"
 }

@@ -634,6 +634,15 @@ jobs:
             package/system/selinux-policy \
             2>/dev/null || true
 
+      # 本地自检：不依赖构建树，先跑一遍再拉插件，失败立刻停，别浪费后面的编译时间。
+      #   · selftest-hw-accel.sh        hw-accel 的 PPE 判据三场景（含「只有驱动注册必须 hw=0」回归护栏）
+      #   · verify-npu-patch-selftest   NPU 加固补丁的锚点/幂等/反向对照（补丁本体在 diy-part 阶段一里跑）
+      - name: Shell self-tests (hw-accel, NPU patch)
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          bash scripts/selftest-hw-accel.sh "$GITHUB_WORKSPACE"
+          echo "NPU 补丁自检需要已 clone 的上游 rpcd，随 diy-part 阶段一执行"
+
       - name: Pull optional plugins (diy-part.sh stage 1)
         run: |
           cd "$BUILD_ROOT/openwrt"

@@ -1,0 +1,5 @@
+# luci-app-airoha-npu 固件侧开关（AN758X 定制，见 scripts/patch-airoha-npu-safety.py）
+# overclock_enabled=1 才允许状态页直接改写 ARMPLL；AN7581 无电压控制，
+# 超频等于在固定电压下加压，故默认关闭。
+config settings 'settings'
+	option overclock_enabled '0'
