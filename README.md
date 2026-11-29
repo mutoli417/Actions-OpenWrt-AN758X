@@ -209,19 +209,20 @@ openssl speed -evp chacha20-poly1305
 
 ## 硬件卸载自动匹配（`/etc/init.d/hw-accel`）
 
-2026-11-29 真机核实（HG5382A，与 hg5585f-ct 同为 an7581）：NPU 只服务 mt76 WED（WiFi 卸载），**转发卸载靠 PPE**；PON 机型若 `airoha_eth` 平台设备未注册（`/sys/devices/platform/*ethernet` 不存在、无 `airoha*/*/ppe` debugfs），`firewall.flow_offloading_hw=1` 只是空开关——fw4 渲染 `flags offload`，内核实际回落软件 flowtable。
+2026-11-29 真机核实（HG5382A，与 hg5585f-ct 同为 an7581）：**PPE 硬件转发卸载是工作的**——`airoha_eth` 已 probe，FOE 流表 559 条、`BND` 绑定流在位、`npu_attached: 1`；NPU（fw 1456.62）服务 mt76 WED 并挂接 PPE。注意 PPE debugfs 在 6.19 回移补丁后位于 **`/sys/kernel/debug/ppe/`**，不再是 `airoha/<dev>/ppe/`。
 
-因此不再在 uci-defaults 里盲开，改为 **每次开机探测、条件满足才启用**（`START=18`，早于 firewall/network）：
+旧实现用一次性 uci-defaults 盲开 `flow_offloading_hw=1`，不探测能力、WED/RPS 关系也没处理。现改为 **每次开机探测、条件满足才启用**（`START=18`，早于 firewall/network）：
 
 | 探测项 | 判据 | 命中动作 |
 |---|---|---|
-| PPE 在位 | `platform/*ethernet` 或 `airoha*/*/ppe` 任一 | `flow_offloading=1 + flow_offloading_hw=1`，`packet_steering=0` |
-| PPE 缺失 | 上述都不命中 | `flow_offloading=1 + flow_offloading_hw=0`（不再渲染空 hw 标志），多核时 `packet_steering=1` 并恢复被 PON 侧 disable 的 packet_steering 服务 |
-| WiFi WED | `/sys/module/mt7915e/parameters/wed_enable` 可写 | 尝试写 `Y`；失败只告警（编译期注入见 PON 仓 mt76 MODPARAMS） |
-| EIP93 | `/proc/crypto` 有 eip93 driver | 仅记录；是否编入仍由 `opt_eip93` opt-in（见上节陷阱说明） |
+| PPE 在位 | `/sys/kernel/debug/ppe/entries` 或 `airoha*/*/ppe` 或 `platform/*ethernet` 任一 | `flow_offloading=1 + flow_offloading_hw=1` |
+| PPE 缺失 | 上述都不命中 | `flow_offloading=1 + flow_offloading_hw=0`（不渲染空 hw 标志） |
+| WiFi WED | `/sys/module/mt7915e/parameters/wed_enable` 存在 | 尝试写 `Y`；**且 `packet_steering=0`**（WED 与 RPS 冲突） |
+| 无 WED 且多核 | cores>1 | `packet_steering=1`，并恢复可能被 disable 的 packet_steering 服务 |
+| EIP93 | `/proc/crypto` 有 eip93 driver | 仅记录；是否编入由 `opt_eip93` opt-in（见上节陷阱说明） |
 
 ```sh
-/etc/init.d/hw-accel status   # 探测快照 + fw4 flowtable 实际渲染
+/etc/init.d/hw-accel status   # 探测快照 + PPE FOE 条目/BND 数 + fw4 flowtable 实际渲染 + airoha_eth 中断分布
 cat /tmp/hw-accel.state       # 供巡检脚本采集
 ```
 

@@ -2,22 +2,19 @@
 # =============================================================
 # hw-accel —— Airoha AN7581 硬件卸载加速：能力探测 + 条件匹配 + 自动启用
 #
-# 背景（2026-11-29 真机 HG5382A / an7581 核实）：
-#   · NPU（airoha_npu.ko builtin，fw 1456.62）只服务 mt76 WED（WiFi 卸载），
-#     对以太/PON 转发本身不卸载。
-#   · 真正的转发卸载靠 PPE（airoha_eth 驱动内），PON 机型若平台设备
-#     *.ethernet 未注册、/sys/kernel/debug/airoha*/*/ppe 不存在，则
-#     firewall flow_offloading_hw=1 只是"空开关"——fw4 渲染 flags offload，
-#     内核实际回落软件 flowtable。
-#   · EIP93 kmod 在 hg5585f 机型 config 里缺失，/proc/crypto 无 eip93 driver。
+# 背景（2026-11-29 真机 HG5382A / an7581 复核）：
+#   · NPU（airoha_npu.ko builtin，fw 1456.62）服务 mt76 WED（WiFi 卸载）并挂接 PPE；
+#     以太/PON 转发卸载靠 PPE（airoha_eth 内，真机 FOE 559 条、BND 绑定流在位）。
+#   · PPE 流表 debugfs 在 6.19 回移补丁后位于 /sys/kernel/debug/ppe/，
+#     旧布局 /sys/kernel/debug/airoha/<dev>/ppe/ 已不存在——判据必须两者都认。
+#   · EIP93 kmod 走 opt_eip93 opt-in（AN7581 上开 EIP93 对代理流量反而慢），不在此处理。
 #
 # 本脚本每次开机重新探测，按"条件满足才开"的原则自动匹配：
 #   PPE 在位  -> flow_offloading=1 + flow_offloading_hw=1（真硬件卸载）
-#   PPE 缺失  -> flow_offloading=1（软件 flowtable）+ packet_steering=1（多核 RPS）
-#                并显式把 flow_offloading_hw=0，避免 fw4 渲染空 hw 标志误导排查
+#   PPE 缺失  -> flow_offloading=1（软件 flowtable）+ flow_offloading_hw=0（不渲染空 hw 标志）
+#   WED 在位  -> packet_steering=0（WED 与 RPS 冲突）
+#   无 WED 且多核 -> packet_steering=1（RPS 分摊协议栈处理）
 #   有 mt7915e + WED 参数可写 -> wed_enable=Y（WiFi 硬件卸载）
-#   有 eip93 driver -> 无需动作（内核 crypto API 自动优先级 > 软件实现）
-#   fullcone 按 uci-defaults 99-wifi-npu-offload 固定值，这里不重复
 #
 # 顺序：START=18，早于 firewall(19)/network(20)，保证 fw4/packet_steering
 #   启动时读到的是探测后的配置。
@@ -35,10 +32,21 @@ TAG=hw-accel
 log() { logger -t "$TAG" "$@"; echo "[hw-accel] $@"; }
 
 has_ppe() {
-	# airoha_eth 平台设备注册 + debugfs ppe 目录任一命中即视为 PPE 在位
-	[ -n "$(ls -d /sys/devices/platform/*ethernet 2>/dev/null | head -1)" ] && return 0
+	# 判据（2026-11-29 真机 HG5382A 复核）：
+	#   · airoha_eth 平台设备 1fb50000.ethernet 注册即驱动已 probe
+	#   · PPE 流表 debugfs：6.19 回移补丁后挂在 /sys/kernel/debug/ppe/entries，
+	#     旧布局为 /sys/kernel/debug/airoha/<dev>/ppe/，两者任一命中
+	[ -e /sys/kernel/debug/ppe/entries ] && return 0
 	[ -n "$(ls -d /sys/kernel/debug/airoha*/*/ppe 2>/dev/null | head -1)" ] && return 0
+	[ -n "$(ls -d /sys/devices/platform/*ethernet 2>/dev/null | head -1)" ] && return 0
 	return 1
+}
+
+# PPE 硬件流表指标：FOE 总条目 / 已绑定（BND）条目；无 debugfs 时输出空
+ppe_stats() {
+	local f=/sys/kernel/debug/ppe/entries
+	[ -r "$f" ] || { echo ""; return 0; }
+	echo "entries=$(wc -l < "$f" 2>/dev/null | tr -d ' ') bound=$(grep -c ' BND ' "$f" 2>/dev/null)"
 }
 
 has_npu() {
@@ -83,7 +91,7 @@ apply_wifi_wed() {
 }
 
 probe() {
-	local ppe=0 npu=0 fw="" wed=0 eip=0 cores
+	local ppe=0 npu=0 fw="" wed=0 eip=0 cores ppe_stat=""
 	has_ppe && ppe=1
 	has_npu && npu=1
 	fw="$(npu_fw)"
@@ -92,25 +100,24 @@ probe() {
 	cores="$(grep -c ^processor /proc/cpuinfo 2>/dev/null || echo 1)"
 
 	# ---- 转发卸载：按 PPE 在位与否自动匹配 ----
+	# steering 规则：WED 在位必须关（WED 与 RPS 冲突， MediaTek 官方同样如此）；
+	#   其余多核场景开 RPS，把 airoha_eth 落在 CPU0 的硬中断之外的协议栈处理分摊到其它核。
+	local steering=0
 	if [ "$ppe" = 1 ]; then
 		set_fw flow_offloading 1
 		set_fw flow_offloading_hw 1
-		# 硬件卸载时 packet_steering 交给 PPE，关掉避免双重分发
-		uci -q set network.globals.packet_steering=0
 	else
 		set_fw flow_offloading 1
 		set_fw flow_offloading_hw 0
-		# 无 PPE 时用多核 RPS 兜底：4 核比默认单核软中断分发明显更均匀
-		if [ "$cores" -gt 1 ]; then
-			uci -q set network.globals.packet_steering=1
-			# PON 侧 99-mt7916-cpu-affinity 在首启 disable 了该服务（PPE 在位时的设定）；
-			# 无 PPE 需要多核 RPS 时必须把服务拉回来，否则 uci 值不生效
-			[ -x /etc/init.d/packet_steering ] && { /etc/init.d/packet_steering enable; /etc/init.d/packet_steering start; }
-		else
-			uci -q set network.globals.packet_steering=0
-		fi
 	fi
+	if [ "$wed" != 1 ] && [ "$cores" -gt 1 ]; then
+		steering=1
+		# PON 侧 99-mt7916-cpu-affinity 曾在首启 disable 该服务；需要 RPS 时拉回来
+		[ -x /etc/init.d/packet_steering ] && { /etc/init.d/packet_steering enable; /etc/init.d/packet_steering start; }
+	fi
+	uci -q set "network.globals.packet_steering=$steering"
 	uci -q commit network
+	ppe_stat="$(ppe_stats)"
 
 	# ---- WiFi WED ----
 	[ "$wed" = 1 ] && apply_wifi_wed
@@ -118,6 +125,7 @@ probe() {
 	# ---- 快照 ----
 	{
 		echo "ppe=$ppe"
+		echo "ppe_stat=${ppe_stat:-n/a}"
 		echo "npu=$npu"
 		echo "npu_fw=${fw:-none}"
 		echo "wed=$wed"
@@ -129,7 +137,7 @@ probe() {
 		echo "updated=$(date '+%Y-%m-%d %H:%M:%S')"
 	} > "$STATE"
 
-	log "PPE=$ppe NPU=$npu(fw=${fw:-none}) WED=$wed EIP93=$eip cores=$cores -> " \
+	log "PPE=$ppe(${ppe_stat:-n/a}) NPU=$npu(fw=${fw:-none}) WED=$wed EIP93=$eip cores=$cores -> " \
 	    "offload=$(uci -q get firewall.@defaults[0].flow_offloading)/hw=$(uci -q get firewall.@defaults[0].flow_offloading_hw) " \
 	    "steering=$(uci -q get network.globals.packet_steering)"
 }
@@ -139,6 +147,10 @@ start() { probe; }
 status() {
 	echo "---- hw-accel 探测快照 ----"
 	cat "$STATE" 2>/dev/null || echo "(未运行，执行 /etc/init.d/hw-accel start)"
+	echo "---- PPE 硬件流表（当前） ----"
+	ppe_stats
 	echo "---- fw4 flowtable 实际渲染 ----"
 	nft list flowtables 2>/dev/null | grep -E "table|flags|devices" | sed 's/^\t/  /'
+	echo "---- airoha_eth 中断分布 ----"
+	grep -i "airoha_eth" /proc/interrupts 2>/dev/null | awk '{printf "  %s %s cpu0=%s cpu1=%s cpu2=%s cpu3=%s\n",$1,$NF,$2,$3,$4,$5}'
 }
