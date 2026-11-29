@@ -51,30 +51,30 @@
 
 ## 插件开关（`diy-part1.sh`）
 
-全部默认开启，开关与 `configs/an7581.config` / `an7583.config` 里的 `=y` 一一对应：
+开关状态与 `configs/an7581.config` / `an7583.config` 里的 `=y` 一一对应；标注「已停用」的插件不会克隆源码、也不会编入固件：
 
-| 开关 | 包 | 备注 |
+| 开关 | 包 | 状态 / 备注 |
 |---|---|---|
-| `ADD_AIROHA_NPU` | `luci-app-airoha-npu` | NPU 卸载 / CPU 频率 / Frame Engine / PPE 流表 |
-| `ADD_LUCI_APP` | `luci-app-natmode`、`luci-app-pon-status`、`luci-app-igmpproxy` | NAT 类型三选一、PON 光模块卡片、IGMP Proxy 组播代理 Web 界面 |
-| `ADD_FLUENT` | `luci-theme-fluent` | 与 `argon` / `bootstrap` 可共存 |
-| `ADD_PASSWALL` | `luci-app-passwall` + `xray-core` / `sing-box` | 新版 passwall 把内核做成按需安装，config 里另开了两个 feeds 现成的 |
-| `ADD_OPENCLASH` | `luci-app-openclash` | ⚠ 拖 Ruby 进构建，首次 +20~40 分钟 |
-| `ADD_MOSDNS` | `luci-app-mosdns` | 本体用 feeds 的 `mosdns` |
-| `ADD_SMARTDNS` | `luci-app-smartdns` | 本体用 feeds 的 `smartdns` |
-| `ADD_TAILSCALE` | `luci-app-tailscale` | 本体用 feeds 的 `tailscale` |
-| `ADD_LUCKY` | `luci-app-lucky` | 含 `lucky` 本体 |
-| `ADD_OPENLIST` | `luci-app-openlist2` | 含 `openlist2` 本体 |
-| `ADD_EASYTIER` | `luci-app-easytier` + `easytier` | 本体是 Rust 包，编译较慢 |
-| `ADD_POWEROFF` / `ADD_OWQ_WOL` / `ADD_WATCHDOG` / `ADD_TASKPLAN` | 同名 `luci-app-*` | |
-| `ADD_OAF` | `luci-app-oaf` + `appfilter` / `kmod-oaf` | 含内核模块 |
+| `ADD_AIROHA_NPU` | `luci-app-airoha-npu` | 启用；NPU 卸载 / CPU 频率 / Frame Engine / PPE 流表 |
+| `ADD_LUCI_APP` | `luci-app-natmode`、`luci-app-pon-status`、`luci-app-igmpproxy` | 启用；NAT 类型三选一、PON 光模块卡片、IGMP Proxy 组播代理 Web 界面 |
+| `ADD_FLUENT` | `luci-theme-fluent` | 已停用；默认皮肤 bootstrap，停止拉取 |
+| `ADD_PASSWALL` | `luci-app-passwall` + `xray-core` / `sing-box` | 已停用；sing-box 改由 HomeProxy 编入 |
+| `ADD_OPENCLASH` | `luci-app-openclash` | 已停用；⚠ 会拖 Ruby 进构建，首次 +20~40 分钟 |
+| `ADD_MOSDNS` | `luci-app-mosdns` | 已停用；不编入 MosDNS 本体 |
+| `ADD_SMARTDNS` | `luci-app-smartdns` 前端 | 已停用；`smartdns` 本体仍由 `release.config` 编入 |
+| `ADD_TAILSCALE` | `luci-app-tailscale` | 已停用；不编入 Tailscale 本体 |
+| `ADD_LUCKY` | `luci-app-lucky` | 已停用；DDNS + socat 可选插件 |
+| `ADD_OPENLIST` | `luci-app-openlist2` | 已停用；网盘挂载可选插件 |
+| `ADD_EASYTIER` | `luci-app-easytier` + `easytier` | 已停用；本体是 Rust 包，编译较慢 |
+| `ADD_POWEROFF` / `ADD_OWQ_WOL` / `ADD_WATCHDOG` / `ADD_TASKPLAN` | 同名 `luci-app-*` | 启用 |
+| `ADD_OAF` | `luci-app-oaf` + `appfilter` / `kmod-oaf` | 已停用；含内核模块，应用过滤 |
 
 **要关掉某个插件，改两处**：脚本里 `ADD_xxx=false`，**并且**把两个通用 config 里对应的
 `CONFIG_PACKAGE_xxx=y` 删掉（或改成 `# ...is not set`）。只改一处会不一致：
 只关脚本 → `make defconfig` 把 `=y` 静默剔除；只关 config → 白 clone 一个仓库。
 
-**四个「只用 feeds」的包**（`MOSDNS` / `SMARTDNS` / `PASSWALL` / `TAILSCALE`）：它们的本体
-（`mosdns` / `smartdns` / `xray-core` / `sing-box` / `tailscale`）feeds 里已有同名包，
+**「只用 feeds」的包**（`MOSDNS` / `SMARTDNS` / `PASSWALL` / `TAILSCALE`）：如果重新启用对应前端，
+其本体（`mosdns` / `smartdns` / `xray-core` / `sing-box` / `tailscale`）feeds 里已有同名包，
 第三方源再拉一份会让索引里出现两个同名 `Package`，`package-metadata` 按扫描顺序挑一个、
 行为不可预期。所以脚本只拷 luci 前端，本体一律用 feeds 的。
 

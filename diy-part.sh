@@ -63,17 +63,17 @@ ADD_FLUENT_LITE=false  # luci-theme-fluent-lite：轻量版（与 fluent 互斥�
 ADD_FLUENT_DASH=false  # luci-mod-fluentdashboard：可选状态概览卡片
 ADD_PASSWALL=false     # luci-app-passwall：已停用（无其他插件引用）；xray-core 随之一并不编入（sing-box 改由 HomeProxy 编入）
 ADD_OPENCLASH=false    # luci-app-openclash：已停用（无其他插件引用）；依赖 Ruby/Rust，编译极慢
-ADD_MOSDNS=true        # luci-app-mosdns（本体只用 feeds 的 mosdns）
-ADD_LUCKY=true         # luci-app-lucky（DDNS + socat）
-ADD_TAILSCALE=true     # luci-app-tailscale（本体只用 feeds 的 tailscale）
-ADD_OPENLIST=true      # luci-app-openlist2（alist/openlist 挂载）
-ADD_SMARTDNS=true      # luci-app-smartdns（本体只用 feeds 的 smartdns）
-ADD_EASYTIER=true      # luci-app-easytier（另需 kmod-tun + easytier 本体，Rust 编译较慢）
+ADD_MOSDNS=false       # luci-app-mosdns：已停用；本体不编入
+ADD_LUCKY=false        # luci-app-lucky：已停用（DDNS + socat 可选插件）
+ADD_TAILSCALE=false    # luci-app-tailscale：已停用；本体不编入
+ADD_OPENLIST=false     # luci-app-openlist2：已停用（网盘挂载可选插件）
+ADD_SMARTDNS=false     # luci-app-smartdns 前端：已停用；smartdns 本体仍由 release.config 编入
+ADD_EASYTIER=false     # luci-app-easytier + easytier 本体：已停用
 ADD_POWEROFF=true      # luci-app-poweroffdevice（关机）
 ADD_OWQ_WOL=true       # luci-app-owq-wol（网络唤醒，依赖 etherwake）
 ADD_WATCHDOG=true      # luci-app-watchdog（看门狗，包在子目录，需特殊处理）
 ADD_TASKPLAN=true      # luci-app-taskplan（定时任务）
-ADD_OAF=true           # luci-app-oaf（应用过滤，含内核模块，高风险）
+ADD_OAF=false          # luci-app-oaf / open-app-filter / kmod-oaf：已停用（应用过滤，含内核模块）
 ADD_LUCI_APP=true       # qwe-qaq/luci-app 仓库（monorepo）
                         #   ├─ luci-app-natmode     NAT 类型三选一（网络 → NAT 类型）
                         #   ├─ luci-app-pon-status  PON 光模块卡片（概览页「系统」下一格）
@@ -940,7 +940,7 @@ fi
 # ⚠ 原代码用 package/feeds/luci（符号链接目录，grep -r 不跟随），实际无效。
 #   改用 feeds/luci（真实源码目录），清理才会生效。
 echo "🔍 调整 IPTV 相关菜单位置..."
-IPTV_MENU_PACKAGES="igmpproxy rtp2httpd"
+IPTV_MENU_PACKAGES="igmpproxy"
 for pkg in $IPTV_MENU_PACKAGES; do
   grep -rl "$pkg" feeds/luci --include="*.json" 2>/dev/null | while IFS= read -r f; do
     if grep -q '"parent"' "$f" 2>/dev/null; then
@@ -951,7 +951,7 @@ for pkg in $IPTV_MENU_PACKAGES; do
   done || true
 done || true
 
-grep -rl "igmpproxy\|rtp2httpd" feeds/luci --include="*.json" 2>/dev/null | while IFS= read -r f; do
+grep -rl "igmpproxy" feeds/luci --include="*.json" 2>/dev/null | while IFS= read -r f; do
   if grep -q '"parent"' "$f" 2>/dev/null; then
     old_parent=$(grep -o '"parent":\s*"[^"]*"' "$f" 2>/dev/null | head -1 | sed 's/.*"parent":\s*"//;s/"//' || echo "unknown")
     if [ "$old_parent" != "network" ]; then
