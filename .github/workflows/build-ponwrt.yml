@@ -2,7 +2,7 @@ name: Build PonWrt (Airoha AN758x PON)
 
 env:
   BUILD_ROOT: /workdir
-  SOURCE: ${{ github.event.inputs.source || 'pbs05/ponwrt' }}
+  SOURCE: ${{ github.event.inputs.source || github.event.client_payload.source || 'pbs05/ponwrt' }}
   FW_AUTHOR: ${{ github.event.inputs.fw_author || 'ponwrt' }}
   REPO_URL: ${{ github.event.inputs.source == 'fork' && 'https://github.com/mutoli417/ponwrt' || 'https://github.com/pbs05/ponwrt' }}
   FEEDS_CONF: ''
@@ -21,9 +21,9 @@ env:
   RELEASE_BACKUP: ${{ github.event.inputs.release_backup == 'false' && 'false' || 'true' }}
   TZ: Asia/Shanghai
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  REPO_BRANCH: ${{ github.event.inputs.branch || 'master' }}
-  SOC: ${{ github.event.inputs.soc || 'an7581' }}
-  PROFILE: ${{ github.event.inputs.profile || 'fiberhome_hg5585f-ct' }}
+  REPO_BRANCH: ${{ github.event.inputs.branch || github.event.client_payload.branch || 'master' }}
+  SOC: ${{ github.event.inputs.soc || github.event.client_payload.soc || 'an7581' }}
+  PROFILE: ${{ github.event.inputs.profile || github.event.client_payload.profile || 'fiberhome_hg5585f-ct' }}
   BUILD_SCOPE: ${{ github.event.inputs.scope || 'firmware' }}
   IGNORE_CACHE: ${{ github.event.inputs.ignore_cache || 'false' }}
   # 固件文件名插入构建时间戳。下划线无冒号：upload-artifact 拒绝 `: " < > | * ?`。

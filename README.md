@@ -205,7 +205,7 @@ openssl speed -evp chacha20-poly1305
 - 只有 `scope=firmware` 且编译成功才发 Release；`toolchain-only` 不发，空固件目录会跳过。
 - Release tag 固定为 `<机型>-<分支>`，每次覆盖，所以每个机型只有一份固件，不是「保留最近 N 份」。
 - NPU 只在三层路由模式生效，纯 AP 桥接时整机吞吐会掉到 2000 Mbps 左右。
-- `repository_dispatch` 触发时所有 choice 输入都是空，走的是各 env 的回退值。
+- `repository_dispatch` 触发时从 `client_payload` 读取 `source` / `branch` / `soc` / `profile`，缺省仍回退到上游源码、master、an7581、hg5585f-ct；其余参数使用工作流默认值。
 
 ## 硬件卸载自动匹配（`/etc/init.d/hw-accel`）
 
