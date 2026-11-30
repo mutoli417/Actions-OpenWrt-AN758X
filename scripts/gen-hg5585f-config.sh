@@ -31,8 +31,9 @@ sed -i '/CONFIG_TARGET_DEVICE_/d; /^CONFIG_TARGET_MULTI_PROFILE=/d' .config
 {
   echo "CONFIG_TARGET_MULTI_PROFILE=y"
   echo "CONFIG_TARGET_DEVICE_airoha_${SUBTARGET}_DEVICE_${DEVICE}=y"
-  echo "CONFIG_TARGET_DEVICE_PACKAGES_airoha_${SUBTARGET}_DEVICE_${DEVICE}=\"\""
 } >> .config
+# 不再覆写 CONFIG_TARGET_DEVICE_PACKAGES_...=""：空串会抹掉 image.mk 清单，
+# 板级包落 =m 后不装入 rootfs；交由 defconfig 按 targetinfo 回填。
 
 if [ -f "$WS/$CFG" ]; then
   cat "$WS/$CFG" >> .config

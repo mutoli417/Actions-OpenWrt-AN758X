@@ -4,7 +4,7 @@ env:
   BUILD_ROOT: /workdir
   SOURCE: ${{ github.event.inputs.source || github.event.client_payload.source || 'pbs05/ponwrt' }}
   FW_AUTHOR: ${{ github.event.inputs.fw_author || 'ponwrt' }}
-  REPO_URL: ${{ github.event.inputs.source == 'fork' && 'https://github.com/mutoli417/ponwrt' || 'https://github.com/pbs05/ponwrt' }}
+  REPO_URL: ${{ (github.event.inputs.source || github.event.client_payload.source) == 'fork' && 'https://github.com/mutoli417/ponwrt' || 'https://github.com/pbs05/ponwrt' }}
   FEEDS_CONF: ''
   DIY_SH: diy-part.sh
   UPLOAD_BIN_DIR: false
@@ -766,8 +766,10 @@ jobs:
             {
               echo "CONFIG_TARGET_MULTI_PROFILE=y"
               echo "CONFIG_TARGET_DEVICE_airoha_${SOC}_DEVICE_${PROFILE}=y"
-              echo "CONFIG_TARGET_DEVICE_PACKAGES_airoha_${SOC}_DEVICE_${PROFILE}=\"\""
             } >> .config
+            # 不再把 CONFIG_TARGET_DEVICE_PACKAGES_... 覆写成空串：
+            # 清空会抹掉 image.mk DEVICE_PACKAGES 清单，板级包落 =m 后不装入 rootfs。
+            # 留空由 defconfig 按 targetinfo 清单回填，板级包随默认选中进 rootfs。
             echo "已裁剪为: CONFIG_TARGET_DEVICE_airoha_${SOC}_DEVICE_${PROFILE}=y"
           fi
 
