@@ -29,6 +29,9 @@ env:
   # 内置离线 kmod 仓库：全量 kmod 置 =m 编出不装，.apk 收拢进固件本地源。
   # 默认关；开后固件体积上升，用户态应用仍走在线源。
   BUNDLE_KMOD_REPO: ${{ github.event.inputs.bundle_kmod || github.event.client_payload.bundle_kmod || 'false' }}
+  # 代理平台：HomeProxy 前端 + sing-box + SmartDNS 默认不内置（在线按需安装）；
+  # true 时由 diy-part.sh 阶段二强制 =y。
+  BUNDLE_PROXY: ${{ github.event.inputs.bundle_proxy || github.event.client_payload.bundle_proxy || 'false' }}
   # 固件文件名插入构建时间戳。下划线无冒号：upload-artifact 拒绝 `: " < > | * ?`。
   # 改名后同名覆盖失效，旧资产会累积在同一个 Release，需手动清理。
   FW_TS_NAME: 'true'
@@ -129,6 +132,14 @@ on:
           - 'true'
       bundle_kmod:
         description: '内置离线 kmod 仓库（全量 kmod 置 =m 编出不装，.apk 收拢进固件本地源；固件体积上升）'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+      bundle_proxy:
+        description: '内置代理平台（luci-app-homeproxy + sing-box + smartdns）；默认 false，走在线源按需安装'
         required: false
         default: 'false'
         type: choice
@@ -767,6 +778,7 @@ jobs:
           cd "$BUILD_ROOT/openwrt"
           chmod +x "$GITHUB_WORKSPACE/$DIY_SH"
           FW_AUTHOR="$FW_AUTHOR" \
+          BUNDLE_PROXY="$BUNDLE_PROXY" \
           WIFI_5G_COUNTRY="$WIFI_5G_COUNTRY" WIFI_5G_CHANNEL="$WIFI_5G_CHANNEL" \
           WIFI_5G_HTMODE="$WIFI_5G_HTMODE" WIFI_5G_FALLBACK="$WIFI_5G_FALLBACK" \
             "$GITHUB_WORKSPACE/$DIY_SH" 2

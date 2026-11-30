@@ -27,6 +27,7 @@
 | `prebuilt_host` | `true`（默认）/ `false` | `true` 用 runner 的 Go/Rust/LLVM，快 1.5~2.5 小时；`false` 全部从源码编，产物可复现 |
 | `ignore_cache` | `false` / `true` | 跳过缓存恢复强制重编（仍会存新一代） |
 | `bundle_kmod` | `false` / `true` | 内置离线 kmod 仓库，见下文「内置离线 kmod 仓库」 |
+| `bundle_proxy` | `false` / `true` | 内置代理平台（`luci-app-homeproxy` + `sing-box` + `smartdns`）；默认 `false`，走在线源按需安装 |
 | `upload_release` | `true` / `false` | `false` 只留 Artifact |
 | `opt_arm64ce` / `opt_chacha` / `opt_eip93` | `0` / `1` | 加密加速，见文末 |
 
@@ -57,10 +58,10 @@
 | `ADD_AIROHA_NPU` | `luci-app-airoha-npu` | 启用；NPU 卸载 / CPU 频率 / Frame Engine / PPE 流表 |
 | `ADD_LUCI_APP` | `luci-app-natmode`、`luci-app-pon-status`、`luci-app-igmpproxy` | 启用；NAT 类型三选一、PON 光模块卡片、IGMP Proxy 组播代理 Web 界面 |
 | `ADD_FLUENT` | `luci-theme-fluent` | 已停用；默认皮肤 bootstrap，停止拉取 |
-| `ADD_PASSWALL` | `luci-app-passwall` + `xray-core` / `sing-box` | 已停用；sing-box 改由 HomeProxy 编入 |
+| `ADD_PASSWALL` | `luci-app-passwall` + `xray-core` / `sing-box` | 已停用；sing-box 由 `BUNDLE_PROXY` 门控 |
 | `ADD_OPENCLASH` | `luci-app-openclash` | 已停用；⚠ 会拖 Ruby 进构建，首次 +20~40 分钟 |
 | `ADD_MOSDNS` | `luci-app-mosdns` | 已停用；不编入 MosDNS 本体 |
-| `ADD_SMARTDNS` | `luci-app-smartdns` 前端 | 已停用；`smartdns` 本体仍由 `release.config` 编入 |
+| `ADD_SMARTDNS` | `luci-app-smartdns` 前端 | 已停用；`smartdns` 本体随 `BUNDLE_PROXY` 门控，默认不编入 |
 | `ADD_TAILSCALE` | `luci-app-tailscale` | 已停用；不编入 Tailscale 本体 |
 | `ADD_LUCKY` | `luci-app-lucky` | 已停用；DDNS + socat 可选插件 |
 | `ADD_OPENLIST` | `luci-app-openlist2` | 已停用；网盘挂载可选插件 |
@@ -208,12 +209,12 @@ openssl speed -evp chacha20-poly1305
 默认关闭。打开后构建行为：
 
 - feeds 里全部 `kmod-*` 置为 `=m`（OpenWrt 三态中的「模块」态）：编译出 `.apk` 但**不装入 rootfs**，平时不占用运行内存、不影响常驻功能；板级/基线已 `=y` 的包保持安装不动。
-- `package/compile` 之后，脚本 `scripts/bundle-kmod-repo.sh` 把这批 `.apk` 及其未随 rootfs 安装的依赖子包收拢进固件内的本地仓库 `/opt/kmod-repo`，签同源构建密钥索引 `packages.adb`，并注册 `/etc/apk/repositories.d/99-kmod-local.list`（`file:///opt/kmod-repo`，本地源在前、在线 distfeeds 兜底）。
+- `package/compile` 之后，脚本 `scripts/bundle-kmod-repo.sh` 把这批 `.apk` 收拢进固件内的本地仓库 `/opt/kmod-repo`，签同源构建密钥索引 `packages.adb`，并注册 `/etc/apk/repositories.d/99-kmod-local.list`（`file:///opt/kmod-repo`，本地源在前、在线 distfeeds 兜底）。仓库默认**只收 kmod**，不塞库子包；置 `BUNDLE_KMOD_DEPS=true` 才闭环未安装的库依赖。
 - 刷机后可离线 `apk add kmod-xxx`；内核模块与当前固件内核版本/vermagic 严格匹配，不会出现在线源 kmod 对不上内核的问题。
 
 **边界（刻意不做）**：
 
-- 用户态大包（`dockerd`、LuCI 应用、代理本体等）不内置——NAND 体积装不下，仍走在线源；本地仓库只闭环内核模块及其缺失的库依赖。Docker 等软件的内核侧依赖（veth / bridge / overlay / nft-* 等 kmod）由本地仓库覆盖。
+- 用户态大包（`dockerd`、LuCI 应用、代理本体等）不内置——NAND 体积装不下，仍走在线源；本地仓库默认只收内核模块，库子包缺省回在线源补。Docker 等软件的内核侧依赖（veth / bridge / overlay / nft-* 等 kmod）由本地仓库覆盖。
 - 固件体积会随收拢的 kmod 数量上升；构建日志与 Summary 报告会给出 `.apk` 数量与体积。个别上游破损 `=m` 模块按 `IGNORE_ERRORS=m` 跳过，不拖垮整树；`=y` 包仍硬失败。
 - 原理对照：menuconfig 全选 kmod 后若直接 `sed -i '/PACKAGE_kmod/d' .config` 再 defconfig，这些包会被**取消编译**，产物里没有 `.apk`，与「内置可离线安装」目标相反；本方案的等价做法是置 `=m` 而非删除符号。
 

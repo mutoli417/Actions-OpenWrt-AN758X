@@ -7,14 +7,15 @@
 #     =y  编译并装入 rootfs（固件里实际安装，占常驻体积）
 #     =m  只编出 .apk 进 feed，不装入 rootfs（平时不安装、不影响运行）
 #     未选 不编译
-#   本脚本把 feeds 里所有 kmod-* 置为 =m；编译后再把这批 .apk（连同
-#   未随 rootfs 安装的依赖子包）收拢进固件内的本地 apk 仓库。刷机后可
-#   离线 `apk add kmod-xxx`；rootfs 平时不装这些模块，常驻体积与运行无关。
+#   本脚本把 feeds 里所有 kmod-* 置为 =m；编译后再把这批 .apk 收拢进固件
+#   内的本地 apk 仓库。刷机后可离线 `apk add kmod-xxx`；rootfs 平时不装这些
+#   模块，常驻体积与运行无关。
 #
 #   边界（刻意不做）：用户态大包（dockerd / LuCI 应用 / 代理本体等）不
-#   全量内置——NAND 体积装不下，仍走在线 distfeeds；本地仓库只闭环内核
-#   模块及其缺失的库依赖。docker 等软件的内核侧依赖（veth/bridge/overlay/
-#   nft-* 等 kmod）由本仓库覆盖。
+#   全量内置——NAND 体积装不下，仍走在线 distfeeds。本地仓库默认**只收
+#   kmod**，不塞库子包；缺库依赖回在线源补。需要闭环未安装库子包时，置
+#   BUNDLE_KMOD_DEPS=true 打开依赖闭环（可选）。docker 等软件的内核侧依赖
+#   （veth/bridge/overlay/nft-* 等 kmod）由本仓库覆盖。
 #
 # 用法：
 #   bash bundle-kmod-repo.sh select   [openwrt_dir]
@@ -28,9 +29,13 @@
 #
 # 环境变量：
 #   BUNDLE_KMOD_REPO   on/off，默认 off；工作流门控，脚本内复读兜底。
+#   BUNDLE_KMOD_DEPS   on/off，默认 off；on 时把未随 rootfs 安装的库子包
+#                      一并收拢进本地仓库；off（默认）仓库只收清单内 kmod。
 # =============================================================
 
 set -uo pipefail
+
+BUNDLE_KMOD_DEPS="${BUNDLE_KMOD_DEPS:-false}"
 
 OW="${2:-$PWD}"
 STAGE="${1:-}"
@@ -188,41 +193,46 @@ stage_collect() {
     stage_pkg "$p" || warn "kmod $p 没有对应 .apk（可能编译被跳过）"
   done < "$MANIFEST"
 
-  # 2) 依赖闭环（best-effort）：未随 rootfs 安装的库子包一并收拢。
+  # 2) 依赖闭环（可选，BUNDLE_KMOD_DEPS=true 才开）：未随 rootfs 安装的
+  #    库子包一并收拢。默认关：仓库只收清单内 kmod，缺库回在线源补。
   #    依赖关系直接读 tmp/.packageinfo 的 Depends 字段（不依赖 host apk 的
   #    info 输出格式）；feed 里找不到的记 warning，回退在线源。
-  DEPMAP="tmp/kmod-depmap.txt"
-  awk '
-    /^Package: /{cur=$2}
-    /^Depends: /{
-      line=substr($0, index($0,":")+2)
-      gsub(/\([^)]*\)/,"",line)          # 去掉 (>= x.y) 版本约束
-      gsub(/[+,]/," ",line)
-      gsub(/^[ \t]+|[ \t]+$/,"",line)
-      if (cur!="") print cur "\t" line
-    }
-  ' tmp/.packageinfo > "$DEPMAP"
+  if [ "$BUNDLE_KMOD_DEPS" = "true" ]; then
+    DEPMAP="tmp/kmod-depmap.txt"
+    awk '
+      /^Package: /{cur=$2}
+      /^Depends: /{
+        line=substr($0, index($0,":")+2)
+        gsub(/\([^)]*\)/,"",line)          # 去掉 (>= x.y) 版本约束
+        gsub(/[+,]/," ",line)
+        gsub(/^[ \t]+|[ \t]+$/,"",line)
+        if (cur!="") print cur "\t" line
+      }
+    ' tmp/.packageinfo > "$DEPMAP"
 
-  deps_of() { grep "^$1	" "$DEPMAP" | cut -f2; }
+    deps_of() { grep "^$1	" "$DEPMAP" | cut -f2; }
 
-  ROUNDS=3
-  for round in $(seq 1 "$ROUNDS"); do
-    NEW=0
-    while IFS= read -r p; do
-      for d in $(deps_of "$p"); do
-        d="${d#+}"; d="${d#-}"
-        case "$d" in @*) continue ;; esac   # @KERNEL_* 条件符号不是包
-        [ -z "$d" ] && continue
-        in_world "$d" && continue
-        echo "$d" | grep -Eq "$BASE_DEP_RE" && continue
-        grep -qx "$d" "$STAGED" && continue
-        if apk_file_of "$d" >/dev/null; then
-          stage_pkg "$d" && { NEW=$((NEW+1)); log "  闭环补依赖: $d"; }
-        fi
-      done
-    done < "$STAGED"
-    [ "$NEW" -eq 0 ] && break
-  done
+    ROUNDS=3
+    for round in $(seq 1 "$ROUNDS"); do
+      NEW=0
+      while IFS= read -r p; do
+        for d in $(deps_of "$p"); do
+          d="${d#+}"; d="${d#-}"
+          case "$d" in @*) continue ;; esac   # @KERNEL_* 条件符号不是包
+          [ -z "$d" ] && continue
+          in_world "$d" && continue
+          echo "$d" | grep -Eq "$BASE_DEP_RE" && continue
+          grep -qx "$d" "$STAGED" && continue
+          if apk_file_of "$d" >/dev/null; then
+            stage_pkg "$d" && { NEW=$((NEW+1)); log "  闭环补依赖: $d"; }
+          fi
+        done
+      done < "$STAGED"
+      [ "$NEW" -eq 0 ] && break
+    done
+  else
+    log "依赖闭环未启用（BUNDLE_KMOD_DEPS!=true）：仓库只收 kmod，库子包回在线源"
+  fi
 
   # 3) 签本地索引（与系统同源构建密钥；公钥已在 /etc/apk/keys）
   SIGN_ARG=""
@@ -253,7 +263,7 @@ EOF
       echo "- .apk 数量: $N"
       echo "- 体积: $SZ"
       echo "- 路径: \`/$REPO_DIR\`（本地源 \`$REPO_LIST\`）"
-      echo "- 说明: kmod 全部 =m 内置、默认不安装；用户态应用仍走在线源"
+      echo "- 说明: kmod 全部 =m 内置、默认不安装；仓库默认只收 kmod，库子包与用户态应用走在线源"
     } >> "$GITHUB_STEP_SUMMARY"
   fi
 }

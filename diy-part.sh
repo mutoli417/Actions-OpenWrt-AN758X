@@ -61,13 +61,13 @@ ADD_AIROHA_NPU=true    # luci-app-airoha-npu：Airoha SoC 状态页（NPU/CPU/Fr
 ADD_FLUENT=false       # luci-theme-fluent：Fluent 2 风格主题（已移除，默认皮肤 bootstrap，停止拉取）
 ADD_FLUENT_LITE=false  # luci-theme-fluent-lite：轻量版（与 fluent 互斥，二选一）
 ADD_FLUENT_DASH=false  # luci-mod-fluentdashboard：可选状态概览卡片
-ADD_PASSWALL=false     # luci-app-passwall：已停用（无其他插件引用）；xray-core 随之一并不编入（sing-box 改由 HomeProxy 编入）
+ADD_PASSWALL=false     # luci-app-passwall：已停用（无其他插件引用）；xray-core 随之一并不编入（sing-box 由 BUNDLE_PROXY 门控）
 ADD_OPENCLASH=false    # luci-app-openclash：已停用（无其他插件引用）；依赖 Ruby/Rust，编译极慢
 ADD_MOSDNS=false       # luci-app-mosdns：已停用；本体不编入
 ADD_LUCKY=false        # luci-app-lucky：已停用（DDNS + socat 可选插件）
 ADD_TAILSCALE=false    # luci-app-tailscale：已停用；本体不编入
 ADD_OPENLIST=false     # luci-app-openlist2：已停用（网盘挂载可选插件）
-ADD_SMARTDNS=false     # luci-app-smartdns 前端：已停用；smartdns 本体仍由 release.config 编入
+ADD_SMARTDNS=false     # luci-app-smartdns 前端：已停用；smartdns 本体由 BUNDLE_PROXY 门控，默认不编入
 ADD_EASYTIER=false     # luci-app-easytier + easytier 本体：已停用
 ADD_POWEROFF=true      # luci-app-poweroffdevice（关机）
 ADD_OWQ_WOL=true       # luci-app-owq-wol（网络唤醒，依赖 etherwake）
@@ -80,6 +80,11 @@ ADD_LUCI_APP=true       # qwe-qaq/luci-app 仓库（monorepo）
                         #   ├─ luci-app-igmpproxy    IGMP Proxy 组播代理 Web 界面
                         #   └─ luci-app-ledpanel    面板 LED 控制（系统 → 面板 LED）
                         #      ★仅 an4475-g2 的 config =y：灯位是这块板的 PCA9555 脚位
+# 代理平台总开关：HomeProxy 前端 + sing-box 内核 + SmartDNS 递归器。
+# 默认 false（不内置，走在线源按需 apk add）；true 时阶段二把四个包强制 =y。
+# 可被环境变量 / 工作流输入 bundle_proxy 覆盖。
+: "${BUNDLE_PROXY:=false}"
+
 # 以下开关可被环境变量覆盖（: ${VAR:=默认}）；选「不拉私有仓库」时注入 ADD_FTTR=false
 : "${ADD_FTTR:=true}"       # FTTR 全家桶总开关（下面的子开关都受它管）★仅 HM2004-DU
 : "${ADD_FMCS:=true}"       # h3c-fmcs：Micro-OLT FPGA 内核驱动（kmod-h3c-fmcs）
@@ -1025,7 +1030,7 @@ grep -rl "NAS" feeds/luci --include='*.lua' 2>/dev/null \
 
 # 强制禁用 passwall 系列（兜底）
 # passwall 已由 ADD_PASSWALL=false 源头停用；xray-core 作为其内核一并强制禁用。
-# sing-box 不再随 passwall 禁用：现作为 HomeProxy 内核编入（见 release.config）。
+# sing-box 不在此禁用清单内：它随 HomeProxy 平台由 BUNDLE_PROXY 门控（默认不内置）。
 echo "🔒 强制禁用 passwall 系列..."
 if [ -f ".config" ]; then
   for pkg in luci-app-passwall luci-app-passwall2 luci-i18n-passwall-zh-cn xray-core; do
@@ -1282,14 +1287,25 @@ if [ -f ".config" ]; then
   echo "✅ 状态插件配置已强制确保"
 fi
 
-# 8. 强制确保 HomeProxy 及其内核（防止被意外剔除，或被兜底禁用段回写 not set）
-echo "🔒 强制确保 HomeProxy 配置..."
+# 8. HomeProxy / sing-box / SmartDNS 包门控（BUNDLE_PROXY，默认 false 不内置）
+#    true ：强制四个包 =y（防止被意外剔除，或被兜底禁用段回写 not set）。
+#    false：清掉 .config 里残留的 =y / not set 行，defconfig 后保持未选，
+#           刷机后走在线 distfeeds 按需 apk add。
+PROXY_PKGS="luci-app-homeproxy luci-i18n-homeproxy-zh-cn sing-box smartdns"
 if [ -f ".config" ]; then
-  for pkg in luci-app-homeproxy luci-i18n-homeproxy-zh-cn sing-box smartdns; do
-    sed -i "/^CONFIG_PACKAGE_${pkg}[= ]/d; /^# CONFIG_PACKAGE_${pkg} is not set/d" .config 2>/dev/null || true
-    echo "CONFIG_PACKAGE_$pkg=y" >> .config || true
-  done
-  echo "✅ HomeProxy 配置已强制确保"
+  if [ "$BUNDLE_PROXY" = "true" ]; then
+    echo "🔒 BUNDLE_PROXY=true：强制确保代理平台配置..."
+    for pkg in $PROXY_PKGS; do
+      sed -i "/^CONFIG_PACKAGE_${pkg}[= ]/d; /^# CONFIG_PACKAGE_${pkg} is not set/d" .config 2>/dev/null || true
+      echo "CONFIG_PACKAGE_$pkg=y" >> .config || true
+    done
+    echo "✅ HomeProxy 配置已强制确保"
+  else
+    echo "🔕 BUNDLE_PROXY!=true：代理平台不内置（$PROXY_PKGS），按需在线安装"
+    for pkg in $PROXY_PKGS; do
+      sed -i "/^CONFIG_PACKAGE_${pkg}[= ]/d; /^# CONFIG_PACKAGE_${pkg} is not set/d" .config 2>/dev/null || true
+    done
+  fi
 fi
 
 echo "🎉 diy-part.sh 阶段二 执行完毕 (author=$FW_AUTHOR)"
