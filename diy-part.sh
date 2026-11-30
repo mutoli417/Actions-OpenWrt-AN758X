@@ -314,6 +314,16 @@ if [ "$ADD_AIROHA_NPU" = "true" ]; then
     mv "$PODIR/es/luci-app-airoha-npu.po" "$PODIR/es/airoha-npu.po"
   fi
   echo "   po/zh_Hans: $(ls -1 "$PODIR/zh_Hans/" 2>/dev/null | tr '\n' ' ')"
+  # 中文覆盖翻译（scripts/patch-airoha-npu-i18n.py）：补上游漏译/保留英文的
+  # 五处——菜单标题 SoC Status、超频确认长句、CPU DMA 1/2、SoC 行标签。
+  # 幂等；占位符数量不符或条目未生效即 exit 1，不静默放过。
+  if [ ! -f "$PODIR/zh_Hans/airoha-npu.po" ]; then
+    echo "::error::NPU 中文 po 缺失（改名后应为 zh_Hans/airoha-npu.po）"
+    exit 1
+  fi
+  python3 "$GITHUB_WORKSPACE/scripts/patch-airoha-npu-i18n.py" \
+    "$PODIR/zh_Hans/airoha-npu.po" \
+    || { echo "::error::NPU 中文覆盖翻译补丁未命中"; exit 1; }
   # 安全加固（scripts/patch-airoha-npu-safety.py）：
   #   旧 patch-airoha-npu.py 已退役——上游 v1.3.0 重写了 PLL 流程，两处锚点
   #   全部失效，实测 0 命中、文件零改动，只在日志里留一条 warning。
