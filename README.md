@@ -26,6 +26,7 @@
 | `scope` | `firmware` / `toolchain-only` | 后者只建工具链缓存，不出固件、不发 Release |
 | `prebuilt_host` | `true`（默认）/ `false` | `true` 用 runner 的 Go/Rust/LLVM，快 1.5~2.5 小时；`false` 全部从源码编，产物可复现 |
 | `ignore_cache` | `false` / `true` | 跳过缓存恢复强制重编（仍会存新一代） |
+| `bundle_kmod` | `false` / `true` | 内置离线 kmod 仓库，见下文「内置离线 kmod 仓库」 |
 | `upload_release` | `true` / `false` | `false` 只留 Artifact |
 | `opt_arm64ce` / `opt_chacha` / `opt_eip93` | `0` / `1` | 加密加速，见文末 |
 
@@ -201,6 +202,20 @@ openssl speed -evp chacha20-poly1305
 | 缓存永远 miss | `source` / `branch` / `soc` / `prebuilt_host` 四项是否和预热时一致 |
 | `artifacts` 上传失败 | Artifact 存储配额（默认保留 90 天，几份固件就可能超） |
 | NPU 不绑定 | `dmesg \| grep -i npu`、`/lib/firmware/airoha/` 里的文件名和大小 |
+
+## 内置离线 kmod 仓库（`bundle_kmod=true`）
+
+默认关闭。打开后构建行为：
+
+- feeds 里全部 `kmod-*` 置为 `=m`（OpenWrt 三态中的「模块」态）：编译出 `.apk` 但**不装入 rootfs**，平时不占用运行内存、不影响常驻功能；板级/基线已 `=y` 的包保持安装不动。
+- `package/compile` 之后，脚本 `scripts/bundle-kmod-repo.sh` 把这批 `.apk` 及其未随 rootfs 安装的依赖子包收拢进固件内的本地仓库 `/opt/kmod-repo`，签同源构建密钥索引 `packages.adb`，并注册 `/etc/apk/repositories.d/99-kmod-local.list`（`file:///opt/kmod-repo`，本地源在前、在线 distfeeds 兜底）。
+- 刷机后可离线 `apk add kmod-xxx`；内核模块与当前固件内核版本/vermagic 严格匹配，不会出现在线源 kmod 对不上内核的问题。
+
+**边界（刻意不做）**：
+
+- 用户态大包（`dockerd`、LuCI 应用、代理本体等）不内置——NAND 体积装不下，仍走在线源；本地仓库只闭环内核模块及其缺失的库依赖。Docker 等软件的内核侧依赖（veth / bridge / overlay / nft-* 等 kmod）由本地仓库覆盖。
+- 固件体积会随收拢的 kmod 数量上升；构建日志与 Summary 报告会给出 `.apk` 数量与体积。个别上游破损 `=m` 模块按 `IGNORE_ERRORS=m` 跳过，不拖垮整树；`=y` 包仍硬失败。
+- 原理对照：menuconfig 全选 kmod 后若直接 `sed -i '/PACKAGE_kmod/d' .config` 再 defconfig，这些包会被**取消编译**，产物里没有 `.apk`，与「内置可离线安装」目标相反；本方案的等价做法是置 `=m` 而非删除符号。
 
 ## 已知限制
 

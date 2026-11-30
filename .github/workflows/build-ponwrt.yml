@@ -26,6 +26,9 @@ env:
   PROFILE: ${{ github.event.inputs.profile || github.event.client_payload.profile || 'fiberhome_hg5585f-ct' }}
   BUILD_SCOPE: ${{ github.event.inputs.scope || 'firmware' }}
   IGNORE_CACHE: ${{ github.event.inputs.ignore_cache || 'false' }}
+  # 内置离线 kmod 仓库：全量 kmod 置 =m 编出不装，.apk 收拢进固件本地源。
+  # 默认关；开后固件体积上升，用户态应用仍走在线源。
+  BUNDLE_KMOD_REPO: ${{ github.event.inputs.bundle_kmod || github.event.client_payload.bundle_kmod || 'false' }}
   # 固件文件名插入构建时间戳。下划线无冒号：upload-artifact 拒绝 `: " < > | * ?`。
   # 改名后同名覆盖失效，旧资产会累积在同一个 Release，需手动清理。
   FW_TS_NAME: 'true'
@@ -118,6 +121,14 @@ on:
           - toolchain-only
       ignore_cache:
         description: '忽略构建缓存强制重编（跳过一次恢复，仍会存新一代）'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+      bundle_kmod:
+        description: '内置离线 kmod 仓库（全量 kmod 置 =m 编出不装，.apk 收拢进固件本地源；固件体积上升）'
         required: false
         default: 'false'
         type: choice
@@ -1088,6 +1099,17 @@ jobs:
           echo "CONFIG_TARGET_BOARD=$(grep '^CONFIG_TARGET_BOARD=' .config | cut -d'"' -f2)"
           echo "CONFIG_TARGET_SUBTARGET=$(grep '^CONFIG_TARGET_SUBTARGET=' .config | cut -d'"' -f2)"
 
+      # 内置离线 kmod 仓库 · 阶段一：枚举 feeds 里全部 kmod 置 =m（编出不装），
+      # 板级/基线已 =y 的保持安装。二次 defconfig 展开依赖后写清单 tmp/kmod-bundle.list。
+      - name: Bundle kmods as modules (select)
+        if: env.BUNDLE_KMOD_REPO == 'true' && env.BUILD_SCOPE != 'toolchain-only'
+        run: |
+          cd "$BUILD_ROOT/openwrt"
+          S="$GITHUB_WORKSPACE/scripts/bundle-kmod-repo.sh"
+          [ -f "$S" ] || { echo "::error::缺 $S"; exit 1; }
+          dos2unix "$S" 2>/dev/null || true
+          bash "$S" select "$PWD"
+
       # 补下工具链源码。make toolchain/install 不会自动补下载，
       # dl 里缺 musl/gcc/binutils 时就是靠这一步（报 "Can't open dl/musl-*.tar.gz"）。
       - name: Download toolchain sources
@@ -1357,8 +1379,21 @@ jobs:
             return "$rc"
           }
 
+          # 内置 kmod 仓库模式：可选 =m 模块编译失败按 IGNORE_ERRORS=m 跳过，
+          # 不让个别上游破损 kmod 拖垮整树；=y 包仍硬失败。
+          MAKE_EXTRA=""
+          if [ "$BUNDLE_KMOD_REPO" = "true" ]; then MAKE_EXTRA="IGNORE_ERRORS=m"; fi
+
+          # 先编全部包（含 =m kmod）。收拢离线仓库必须在 target/linux install
+          # 之前：files/ 覆盖层随 rootfs 一起打包进固件。
+          if [ "$BUNDLE_KMOD_REPO" = "true" ]; then
+            try_build "pkg-j${JOBS}" package/compile -j"${JOBS}" $MAKE_EXTRA || \
+              echo "::warning::package/compile 有失败子包，进入既有重试诊断路径"
+            bash "$GITHUB_WORKSPACE/scripts/bundle-kmod-repo.sh" collect "$PWD"
+          fi
+
           OK=0
-          if try_build "j${JOBS}" -j"${JOBS}"; then
+          if try_build "j${JOBS}" -j"${JOBS}" $MAKE_EXTRA; then
             echo "多线程编译成功"; OK=1
           else
             # subdir.mk 把真错误折叠成 `ERROR: <子目录> failed to build.`。
