@@ -158,6 +158,8 @@ NPU 是 Airoha SoC 里的 RISC-V 核，host 侧驱动随内核编出，按固定
 
 由 ponwrt 自带的 linux-firmware 提供，在 `configs/<机型>.config` 写 `CONFIG_PACKAGE_airoha-en7581-npu-firmware=y` 即装进 rootfs。工作流不介入固件生成——要换就改这一行。
 
+> HG5585F-CT 走另一套 98K MT7916 RX-only 对：`CONFIG_PACKAGE_airoha-en7581-mt7916-npu-firmware=y`，镜像 `en7581_MT7916_npu_rv32.bin` / `en7581_MT7916_npu_data.bin`（WED v1 负责 WiFi TX 卸载，NPU 负责 RX；移植自 ZN515XG-D）。其余机型仍用默认 EN7581 PPE 对。
+
 ```sh
 dmesg | grep -i npu           # probe 时打 fw version
 ls -l /lib/firmware/airoha/   # 两个 bin 在位
