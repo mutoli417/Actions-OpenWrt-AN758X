@@ -11,7 +11,7 @@
   1. 不存在 $(($(devmem ...))) 这种把可能为空的 devmem 输出直接送进算术的写法；
   2. 每个 val=$(devmem ...) 之后都有 [ -n "$val" ] || return 1 之类的空值拦截；
   3. pll_snapshot() 里有一次性的「任一快照为空即 return 1」循环；
-  4. 本仓库的 AN758X 加固标记（超频闸门/上限/频率回退）在位。
+  4. 本仓库的 AN758X 加固标记（超频闸门/上限/频率回退/固件版本提取修复）在位。
 
 用法: verify-airoha-npu-guards.py <rpcd 后端文件>
 退出码: 0 通过；1 不满足（构建应失败）
@@ -19,7 +19,12 @@
 import re
 import sys
 
-MARKERS = ("[AN758X-OC-GUARD]", "[AN758X-OC-CAP]", "[AN758X-NPU-CLK]")
+MARKERS = (
+    "[AN758X-OC-GUARD]",
+    "[AN758X-OC-CAP]",
+    "[AN758X-NPU-CLK]",
+    "[AN758X-NPU-FW-VER]",
+)
 
 
 def main():

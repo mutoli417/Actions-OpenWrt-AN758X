@@ -329,6 +329,8 @@ if [ "$ADD_AIROHA_NPU" = "true" ]; then
   #   全部失效，实测 0 命中、文件零改动，只在日志里留一条 warning。
   #   现在改做三件上游没有的事：超频闸门（默认关闭）、超频上限 1200MHz、
   #   NPU 频率取值回退到 clk_summary（an7581 无 per-clock clk_rate 目录）。
+  #   另由 patch-airoha-npu-fwversion.py 修固件版本提取：busybox tr 的
+  #   [:print:] 类在 complement 下失效，版本串被打散，改 grep -a 直取二进制。
   #   随后跑 scripts/verify-airoha-npu-guards.py 校验不变量，并向时自检
   #   scripts/verify-npu-patch-selftest.sh（含「未打补丁必须验不过」的反向对照）：
   #   任何一步失败即 exit 1，宁可构建失败也不要产出「看起来打了补丁」的固件。
@@ -341,6 +343,8 @@ if [ "$ADD_AIROHA_NPU" = "true" ]; then
     || { echo "::error::NPU 补丁自检失败"; exit 1; }
   python3 "$GITHUB_WORKSPACE/scripts/patch-airoha-npu-safety.py" "$NPU_RPCD" \
     || { echo "::error::NPU 安全加固补丁未命中锚点"; exit 1; }
+  python3 "$GITHUB_WORKSPACE/scripts/patch-airoha-npu-fwversion.py" "$NPU_RPCD" \
+    || { echo "::error::NPU 固件版本提取补丁未命中锚点"; exit 1; }
   python3 "$GITHUB_WORKSPACE/scripts/verify-airoha-npu-guards.py" "$NPU_RPCD" \
     || { echo "::error::NPU 空值保护不变量校验失败"; exit 1; }
 fi
