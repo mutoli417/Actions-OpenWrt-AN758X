@@ -903,9 +903,11 @@ jobs:
           bash "$S" "$PWD"
 
           # 关键包校验：defconfig 会静默剔除 feeds 里不存在的包，光口链路必须还在
+          # 板级包由 PON 仓 image.mk DEVICE_PACKAGES 强制带入，defconfig 落成 =y 或 =m
+          # 都算编入（=m 随 DEVICE_PACKAGES 由 apk add 入固件）；符号整个不存在才是 feeds 缺失。
           MISSING=""
           for p in kmod-airoha-xpon kmod-airoha-pon-frontend airoha-pond airoha-ponctl luci-app-pon; do
-            if ! grep -q "^CONFIG_PACKAGE_${p}=y" .config; then
+            if ! grep -Eq "^CONFIG_PACKAGE_${p}=(y|m)" .config; then
               MISSING="$MISSING $p"
             fi
           done
@@ -925,7 +927,8 @@ jobs:
                 kmod-cfg80211 kmod-mac80211 kmod-mt76-core kmod-mt76-connac \
                 kmod-mt7915e kmod-mt7916-firmware hostapd-common wpad-openssl \
                 wifi-scripts ucode-mod-nl80211 ucode-mod-rtnl; do
-                grep -q "^CONFIG_PACKAGE_${p}=y" .config || WIFI_MISSING="$WIFI_MISSING $p"
+                # =y / =m 都算编入；板级驱动由 PON 仓 DEVICE_PACKAGES 强制带入，=m 也会入固件
+                grep -Eq "^CONFIG_PACKAGE_${p}=(y|m)" .config || WIFI_MISSING="$WIFI_MISSING $p"
               done
               for s in DRIVER_11AC_SUPPORT DRIVER_11AX_SUPPORT KERNEL_PAGE_POOL KERNEL_RELAY; do
                 grep -q "^CONFIG_${s}=y" .config || WIFI_MISSING="$WIFI_MISSING $s"
