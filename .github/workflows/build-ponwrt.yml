@@ -1398,10 +1398,17 @@ jobs:
 
           # 先编全部包（含 =m kmod）。收拢离线仓库必须在 target/linux install
           # 之前：files/ 覆盖层随 rootfs 一起打包进固件。
+          # IGNORE_ERRORS=m 只豁免 =m 包；rc≠0 说明有非 m（=y）包硬失败，
+          # 此时跳过仓库收拢，落到下面既有 V=s 重试诊断路径，别让 collect 的
+          # 索引生成先把步骤中止、吞掉真错误。
+          PKG_RC=0
           if [ "$BUNDLE_KMOD_REPO" = "true" ]; then
-            try_build "pkg-j${JOBS}" package/compile -j"${JOBS}" $MAKE_EXTRA || \
-              echo "::warning::package/compile 有失败子包，进入既有重试诊断路径"
-            bash "$GITHUB_WORKSPACE/scripts/bundle-kmod-repo.sh" collect "$PWD"
+            try_build "pkg-j${JOBS}" package/compile -j"${JOBS}" $MAKE_EXTRA || PKG_RC=$?
+            if [ "$PKG_RC" -eq 0 ]; then
+              bash "$GITHUB_WORKSPACE/scripts/bundle-kmod-repo.sh" collect "$PWD"
+            else
+              echo "::warning::package/compile 有失败子包（rc=${PKG_RC}），跳过仓库收拢，进入重试诊断路径"
+            fi
           fi
 
           OK=0

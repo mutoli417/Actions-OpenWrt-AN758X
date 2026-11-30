@@ -235,9 +235,16 @@ stage_collect() {
   fi
 
   # 3) 签本地索引（与系统同源构建密钥；公钥已在 /etc/apk/keys）
+  #    密钥必须用绝对路径：mkndx 在子 shell 内 cd 进 STAGE，相对路径会落到
+  #    STAGE 下找不到（报错 Failed to load signing key: private-key.pem）。
   SIGN_ARG=""
-  if grep -q '^CONFIG_SIGNED_PACKAGES=y' .config && [ -f private-key.pem ]; then
-    SIGN_ARG="--sign private-key.pem"
+  KEY_FILE="$OW/private-key.pem"
+  if grep -q '^CONFIG_SIGNED_PACKAGES=y' .config; then
+    if [ -f "$KEY_FILE" ]; then
+      SIGN_ARG="--sign $KEY_FILE"
+    else
+      warn "CONFIG_SIGNED_PACKAGES=y 但 $KEY_FILE 缺失，本地索引改未签名（混装时以在线源签名为准）"
+    fi
   fi
   (cd "$STAGE" && "$OW/$APK_BIN" mkndx --root "$OW" --keys-dir "$OW" \
       --allow-untrusted $SIGN_ARG --output packages.adb *.apk) || {
