@@ -2,9 +2,9 @@ name: Build PonWrt (Airoha AN758x PON)
 
 env:
   BUILD_ROOT: /workdir
-  SOURCE: ${{ github.event.inputs.source || github.event.client_payload.source || 'pbs05/ponwrt' }}
+  SOURCE: ${{ github.event.inputs.source || github.event.client_payload.source || 'fork' }}
   FW_AUTHOR: ${{ github.event.inputs.fw_author || 'ponwrt' }}
-  REPO_URL: ${{ (github.event.inputs.source || github.event.client_payload.source) == 'fork' && 'https://github.com/mutoli417/ponwrt' || 'https://github.com/pbs05/ponwrt' }}
+  REPO_URL: ${{ (github.event.inputs.source || github.event.client_payload.source || 'fork') == 'fork' && 'https://github.com/mutoli417/ponwrt' || 'https://github.com/pbs05/ponwrt' }}
   FEEDS_CONF: ''
   DIY_SH: diy-part.sh
   UPLOAD_BIN_DIR: false
@@ -48,9 +48,9 @@ on:
   workflow_dispatch:
     inputs:
       source:
-        description: '编译源码仓库'
+        description: '编译源码仓库（默认 fork；HG5585F-CT/CU 与 AN4475-G2 只能从 fork 编）'
         required: true
-        default: 'pbs05/ponwrt'
+        default: 'fork'
         type: choice
         options:
           - fork
