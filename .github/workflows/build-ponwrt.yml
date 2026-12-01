@@ -768,8 +768,8 @@ jobs:
               echo "CONFIG_TARGET_DEVICE_airoha_${SOC}_DEVICE_${PROFILE}=y"
             } >> .config
             # 不再把 CONFIG_TARGET_DEVICE_PACKAGES_... 覆写成空串：
-            # 清空会抹掉 image.mk DEVICE_PACKAGES 清单，板级包落 =m 后不装入 rootfs。
-            # 留空由 defconfig 按 targetinfo 清单回填，板级包随默认选中进 rootfs。
+            # 清空会抹掉 image.mk DEVICE_PACKAGES 清单。
+            # 板级包已在 AN config 显式 =y 固化，不依赖 defconfig 自动回填。
             echo "已裁剪为: CONFIG_TARGET_DEVICE_airoha_${SOC}_DEVICE_${PROFILE}=y"
           fi
 
@@ -928,8 +928,8 @@ jobs:
           bash "$S" "$PWD"
 
           # 关键包校验：defconfig 会静默剔除 feeds 里不存在的包，光口链路必须还在
-          # 板级包由 PON 仓 image.mk DEVICE_PACKAGES 强制带入，defconfig 落成 =y 或 =m
-          # 都算编入（=m 随 DEVICE_PACKAGES 由 apk add 入固件）；符号整个不存在才是 feeds 缺失。
+          # 板级包已在 AN config 显式 =y 固化；=m 只出 .apk、不保证进 rootfs，
+          # 符号整个不存在才是 feeds 缺失。
           MISSING=""
           for p in kmod-airoha-xpon kmod-airoha-pon-frontend airoha-pond airoha-ponctl luci-app-pon; do
             if ! grep -Eq "^CONFIG_PACKAGE_${p}=(y|m)" .config; then
@@ -952,7 +952,7 @@ jobs:
                 kmod-cfg80211 kmod-mac80211 kmod-mt76-core kmod-mt76-connac \
                 kmod-mt7915e kmod-mt7916-firmware hostapd-common wpad-openssl \
                 wifi-scripts ucode-mod-nl80211 ucode-mod-rtnl; do
-                # =y / =m 都算编入；板级驱动由 PON 仓 DEVICE_PACKAGES 强制带入，=m 也会入固件
+                # =y / =m 都算编入；板级驱动已在 AN config 显式 =y 固化
                 grep -Eq "^CONFIG_PACKAGE_${p}=(y|m)" .config || WIFI_MISSING="$WIFI_MISSING $p"
               done
               for s in DRIVER_11AC_SUPPORT DRIVER_11AX_SUPPORT KERNEL_PAGE_POOL KERNEL_RELAY; do
@@ -1032,7 +1032,7 @@ jobs:
                 case "$p" in -*) continue ;; esac      # DEVICE_PACKAGES 里的 -pkg 是移除项
                 p=${p%%:*}                              # 去掉 pkg:variant 的变体后缀
                 CHK=$(( CHK + 1 ))
-                # =y 与 =m 都算「会编出来」；=m 包随 DEVICE_PACKAGES 由 apk add 入固件，符号整个不存在才致命
+                # =y 与 =m 都算「会编出来」；=m 只出 .apk，rootfs 装入以产物 manifest 复核为准
                 if grep -qx "CONFIG_PACKAGE_${p}=y" .config; then
                   continue
                 elif grep -qx "CONFIG_PACKAGE_${p}=m" .config; then
@@ -1043,11 +1043,9 @@ jobs:
               done
 
               if [ -n "$MOD_ONLY" ]; then
-                # DEVICE_PACKAGES 内的 =m 包：先出 .apk，镜像组装时仍随清单 apk add
-                # 进 rootfs，与 =y 一样入固件；这是 apk 构建对 target 引用工具包的正常
-                # 形态，不算缺包，故只做普通记录、不发 warning。缺包风险由下方 MISS_DEV
-                # 的 ::error:: 兜底。
-                echo "ℹ 以下包为 =m（编入仓库、随 DEVICE_PACKAGES 由 apk add 入固件）:$MOD_ONLY"
+                # DEVICE_PACKAGES 内的 =m 包：只编 .apk 进仓库，不保证装入 rootfs；
+                # 板级包已在 AN config 显式 =y 固化，残留 =m 仅作记录。
+                echo "ℹ 以下包为 =m（仅编入仓库，rootfs 装入需以产物 manifest 复核）:$MOD_ONLY"
               fi
 
               if [ -n "$MISS_DEV" ]; then
