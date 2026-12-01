@@ -25,7 +25,7 @@ env:
   SOC: ${{ github.event.inputs.soc || github.event.client_payload.soc || 'an7581' }}
   PROFILE: ${{ github.event.inputs.profile || github.event.client_payload.profile || 'fiberhome_hg5585f-ct' }}
   BUILD_SCOPE: ${{ github.event.inputs.scope || 'firmware' }}
-  IGNORE_CACHE: ${{ github.event.inputs.ignore_cache || 'true' }}
+  IGNORE_CACHE: ${{ github.event.inputs.ignore_cache || 'false' }}
   # 内置离线 kmod 仓库：全量 kmod 置 =m 编出不装，.apk 收拢进固件本地源。
   # 默认关；开后固件体积上升，用户态应用仍走在线源。
   BUNDLE_KMOD_REPO: ${{ github.event.inputs.bundle_kmod || github.event.client_payload.bundle_kmod || 'true' }}
@@ -123,9 +123,9 @@ on:
           - firmware
           - toolchain-only
       ignore_cache:
-        description: '忽略构建缓存强制重编（默认 true：跳过恢复，tools/toolchain 每次从源码重编，约 +1.5~2.5 小时；仍会存新一代）'
+        description: '忽略构建缓存强制重编（默认 false。缓存只含 ccache/host tools/交叉工具链，不含 build_dir 与 packages，固件包本就每次全量重编；true 仅用于验证工具链可复现，约 +1.5~2.5 小时）'
         required: false
-        default: 'true'
+        default: 'false'
         type: choice
         options:
           - 'false'
