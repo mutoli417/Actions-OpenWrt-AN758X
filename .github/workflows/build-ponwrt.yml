@@ -967,6 +967,36 @@ jobs:
               ;;
           esac
 
+          # NPU 固件包校验。固件包落 =m 只出 .apk 不进 rootfs，开机 airoha-npu probe
+          # 加载不到固件直接失败，PPE 退回 CPU 初始化、LuCI NPU 页显示离线/版本 Unknown
+          # （#145 与 run 46563985365 两次都是这个现象：dispatch 未传 source=fork，
+          #  克隆了上游 pbs05/ponwrt，而 CT/CU config 只勾了 fork 独有的 98K 固件包，
+          #  defconfig 把不存在的符号静默删掉，默认 EN7581 固件对又是 not set → rootfs 无任何 NPU 固件）。
+          # CT/CU 的 98K 固件包、990-996 内核补丁、dts npu_pkt/npu_ba/rx 节点都只在 fork，
+          # 上游源码根本没有这套栈，所以在无线校验之后、状态插件校验之前直接拦下。
+          case "$PROFILE" in
+            fiberhome_hg5585f-*)
+              if [ "${SOURCE}" != "fork" ]; then
+                echo "::error::${PROFILE} 的 98K NPU RX 卸载栈（airoha-en7581-mt7916-npu-firmware + 990-996 补丁 + dts 节点）只在 fork（mutoli417/ponwrt），当前 source=${SOURCE}"
+                echo "::error::请用 source=fork 重新触发；上游构建出的包 NPU 无固件可加载"
+                exit 1
+              fi
+              if ! grep -q "^CONFIG_PACKAGE_airoha-en7581-mt7916-npu-firmware=y" .config; then
+                echo "::error::${PROFILE} 的 98K NPU 固件包 airoha-en7581-mt7916-npu-firmware 未 =y（defconfig 后被剔除或落 =m）"
+                exit 1
+              fi
+              echo "✅ ${PROFILE} 98K NPU 固件包校验通过（airoha-en7581-mt7916-npu-firmware =y）"
+              ;;
+            *)
+              # 其余 an7581 机型走默认 EN7581 固件对；未显式 =y 的只告警，由产物 manifest 复核
+              if ! grep -q "^CONFIG_PACKAGE_airoha-en7581-npu-firmware=y" .config; then
+                echo "::warning::${PROFILE} 的 airoha-en7581-npu-firmware 未 =y（$(grep -E '^CONFIG_PACKAGE_airoha-en7581-npu-firmware=' .config || echo '未启用')），NPU 可能无固件可加载，请以产物 manifest 复核"
+              else
+                echo "✅ ${PROFILE} NPU 固件包校验通过（airoha-en7581-npu-firmware =y）"
+              fi
+              ;;
+          esac
+
           # 状态插件校验：第三方包缺失时 =y 被当无效符号删掉，界面里就少菜单
           OPT_MISS=""
           for p in luci-app-airoha-npu luci-app-pon-status luci-app-natmode luci-app-igmpproxy; do
