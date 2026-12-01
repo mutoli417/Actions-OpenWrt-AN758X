@@ -975,15 +975,15 @@ jobs:
               ;;
           esac
 
-          # NPU 固件包校验。固件包落 =m 只出 .apk 不进 rootfs，开机 airoha-npu probe
-          # 加载不到固件直接失败，PPE 退回 CPU 初始化、LuCI NPU 页显示离线/版本 Unknown
+          # NPU 固件包校验。98K 机型在 defconfig 前显式 =y，避免设备级 rootfs
+          # 将其展开为 =m；最终是否进入对应 rootfs 由产物 manifest 断言。
           # （#145 与 run 46563985365 两次都是这个现象：dispatch 未传 source=fork，
           #  克隆了上游 pbs05/ponwrt，而 CT/CU config 只勾了 fork 独有的 98K 固件包，
           #  defconfig 把不存在的符号静默删掉，默认 EN7581 固件对又是 not set → rootfs 无任何 NPU 固件）。
-          # CT/CU 的 98K 固件包、990-996 内核补丁、dts npu_pkt/npu_ba/rx 节点都只在 fork，
-          # 上游源码根本没有这套栈，所以在无线校验之后、状态插件校验之前直接拦下。
+          # CT/CU/ZN515 的 98K 固件包、990-996 内核补丁、dts npu_pkt/npu_ba/rx 节点都只在 fork，
+          # 上游源码没有这套栈，所以在无线校验之后、状态插件校验之前直接拦下。
           case "$PROFILE" in
-            fiberhome_hg5585f-*)
+            fiberhome_hg5585f-*|znxt_zn515xg-d)
               if [ "${SOURCE}" != "fork" ]; then
                 echo "::error::${PROFILE} 的 98K NPU RX 卸载栈（airoha-en7581-mt7916-npu-firmware + 990-996 补丁 + dts 节点）只在 fork（mutoli417/ponwrt），当前 source=${SOURCE}"
                 echo "::error::请用 source=fork 重新触发；上游构建出的包 NPU 无固件可加载"
@@ -993,14 +993,21 @@ jobs:
                 echo "::error::${PROFILE} 的 98K NPU 固件包 airoha-en7581-mt7916-npu-firmware 未 =y（defconfig 后被剔除或落 =m）"
                 exit 1
               fi
-              echo "✅ ${PROFILE} 98K NPU 固件包校验通过（airoha-en7581-mt7916-npu-firmware =y）"
+              if grep -Eq "^CONFIG_PACKAGE_airoha-en7581-npu-firmware=[ym]$" .config; then
+                echo "::error::${PROFILE} 同时启用了默认 EN7581 与 98K MT7916 固件对，请清理全局默认包"
+                exit 1
+              fi
+              echo "✅ ${PROFILE} 98K NPU 固件包校验通过（无默认固件对混入）"
+              ;;
+            all)
+              : # 全机型走 image.mk DEVICE_PACKAGES，由产物 manifest 断言兜底
               ;;
             *)
-              # 其余 an7581 机型走默认 EN7581 固件对；未显式 =y 的只告警，由产物 manifest 复核
-              if ! grep -q "^CONFIG_PACKAGE_airoha-en7581-npu-firmware=y" .config; then
-                echo "::warning::${PROFILE} 的 airoha-en7581-npu-firmware 未 =y（$(grep -E '^CONFIG_PACKAGE_airoha-en7581-npu-firmware=' .config || echo '未启用')），NPU 可能无固件可加载，请以产物 manifest 复核"
+              # 其余默认对机型可为 =y，或在 per-device rootfs 下为 =m；最终由 manifest 复核
+              if ! grep -Eq "^CONFIG_PACKAGE_airoha-en7581-npu-firmware=[ym]$" .config; then
+                echo "::warning::${PROFILE} 的 airoha-en7581-npu-firmware 未启用，NPU 可能无固件可加载，请以产物 manifest 复核"
               else
-                echo "✅ ${PROFILE} NPU 固件包校验通过（airoha-en7581-npu-firmware =y）"
+                echo "✅ ${PROFILE} 默认 NPU 固件包已选中（$(grep -E '^CONFIG_PACKAGE_airoha-en7581-npu-firmware=' .config)）"
               fi
               ;;
           esac
@@ -1551,7 +1558,7 @@ jobs:
       # 这是 NPU 链路的最后一道闸：defconfig 后的校验只看 .config（=y 只代表要编），
       # profile=all 时 98K 包走 image.mk DEVICE_PACKAGES 不经 .config，此前没有任何环节
       # 核对「固件里真的装了」。#145 / run 46563985365 的现象都是 rootfs 无固件 → NPU 离线。
-      # HG5585F-CT/CU：缺 98K 包直接中止；其余 an7581 机型：缺默认固件对只告警。
+      # HG5585F-CT/CU/ZN515：缺 98K 包或混入默认固件对直接中止；其余机型缺默认对只告警。
       - name: Verify NPU firmware in rootfs manifests
         if: env.BUILD_SCOPE != 'toolchain-only' && env.SOC == 'an7581'
         run: |
@@ -1566,12 +1573,15 @@ jobs:
           for m in "${MANS[@]}"; do
             name=$(basename "$m" .manifest)
             case "$name" in
-              *hg5585f-ct*|*hg5585f-cu*)
+              *hg5585f-ct*|*hg5585f-cu*|*zn515xg-d*)
                 if ! grep -q "^airoha-en7581-mt7916-npu-firmware " "$m"; then
                   echo "::error::${name} 的 rootfs manifest 没有 airoha-en7581-mt7916-npu-firmware —— 刷机后 NPU 无固件可加载"
                   BAD=1
+                elif grep -q "^airoha-en7581-npu-firmware " "$m"; then
+                  echo "::error::${name} 同时混入默认 EN7581 与 98K MT7916 固件对，请清理全局默认包"
+                  BAD=1
                 else
-                  echo "✅ ${name}: 98K NPU 固件包已装入 rootfs"
+                  echo "✅ ${name}: 98K NPU 固件包已装入 rootfs（无默认固件对混入）"
                 fi
                 ;;
               *)

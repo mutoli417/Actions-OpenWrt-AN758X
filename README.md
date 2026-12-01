@@ -158,9 +158,9 @@ NPU 是 Airoha SoC 里的 RISC-V 核，host 侧驱动随内核编出，按固定
 | rv32（text+rodata） | `airoha/en7581_npu_rv32.bin`（AN7583 为 `an7583_*`） | 2 MiB |
 | data | `airoha/en7581_npu_data.bin` | 64 KiB |
 
-由 ponwrt 自带的 linux-firmware 提供。板级固件对归 PON 仓 `target/linux/airoha/image/an7581.mk` 的 `DEVICE_PACKAGES` 强制带入 rootfs；AN 仓机型 config 只写互斥排除（`is not set`），不再重复 `=y`。工作流不介入固件生成——要换配对就改 PON 仓 mk 对应机型段。
+由 ponwrt 自带的 linux-firmware 提供。板级固件对归 PON 仓 `target/linux/airoha/image/an7581.mk` 的 `DEVICE_PACKAGES` 带入 rootfs；AN 仓单机型 config 也显式选定对应包，避免 defconfig 丢包，全机型构建则由 mk 按设备分配。工作流不介入固件生成——要换配对就改 PON 仓 mk 对应机型段。
 
-> HG5585F-CT/CU 走另一套 98K MT7916 RX-only 对：`airoha-en7581-mt7916-npu-firmware`（PON 仓 mk CT/CU 段 `DEVICE_PACKAGES`），镜像 `en7581_MT7916_npu_rv32.bin` / `en7581_MT7916_npu_data.bin`（WED v1 负责 WiFi TX 卸载，NPU 负责 RX；移植自 ZN515XG-D）。其余机型仍用默认 EN7581 PPE 对。
+> HG5585F-CT/CU 与 ZN515XG-D 走另一套 98K MT7916 RX-only 对：`airoha-en7581-mt7916-npu-firmware`（PON 仓 mk 对应设备段 `DEVICE_PACKAGES`），镜像 `en7581_MT7916_npu_rv32.bin` / `en7581_MT7916_npu_data.bin`（WED v1 负责 WiFi TX 卸载，NPU 负责 RX）。其余 NPU 机型按 DTS 使用默认 EN7581 PPE 对或 MT7996 固件对。
 
 ```sh
 dmesg | grep -i npu           # probe 时打 fw version
