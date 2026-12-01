@@ -9,7 +9,7 @@ env:
   DIY_SH: diy-part.sh
   UPLOAD_BIN_DIR: false
   UPLOAD_FIRMWARE: true
-  UPLOAD_RELEASE: ${{ github.event.inputs.upload_release || 'true' }}
+  UPLOAD_RELEASE: ${{ github.event.inputs.upload_release || 'false' }}
   USE_DL_CACHE: true
   USE_CCACHE: false
   CCACHE_MAXSIZE: 2G
@@ -167,9 +167,9 @@ on:
         required: false
         default: 'ponwrt'
       upload_release:
-        description: '固件发布到 Release（false 则只传 Artifact）'
+        description: '固件发布到 Release（默认 false 只传 Artifact，需要留档时手动开）'
         required: false
-        default: 'true'
+        default: 'false'
         type: choice
         options:
           - 'true'
