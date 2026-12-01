@@ -25,10 +25,10 @@ env:
   SOC: ${{ github.event.inputs.soc || github.event.client_payload.soc || 'an7581' }}
   PROFILE: ${{ github.event.inputs.profile || github.event.client_payload.profile || 'fiberhome_hg5585f-ct' }}
   BUILD_SCOPE: ${{ github.event.inputs.scope || 'firmware' }}
-  IGNORE_CACHE: ${{ github.event.inputs.ignore_cache || 'false' }}
+  IGNORE_CACHE: ${{ github.event.inputs.ignore_cache || 'true' }}
   # 内置离线 kmod 仓库：全量 kmod 置 =m 编出不装，.apk 收拢进固件本地源。
   # 默认关；开后固件体积上升，用户态应用仍走在线源。
-  BUNDLE_KMOD_REPO: ${{ github.event.inputs.bundle_kmod || github.event.client_payload.bundle_kmod || 'false' }}
+  BUNDLE_KMOD_REPO: ${{ github.event.inputs.bundle_kmod || github.event.client_payload.bundle_kmod || 'true' }}
   # 代理平台：HomeProxy 前端 + sing-box + SmartDNS 默认不内置（在线按需安装）；
   # true 时由 diy-part.sh 阶段二强制 =y。
   BUNDLE_PROXY: ${{ github.event.inputs.bundle_proxy || github.event.client_payload.bundle_proxy || 'false' }}
@@ -123,17 +123,17 @@ on:
           - firmware
           - toolchain-only
       ignore_cache:
-        description: '忽略构建缓存强制重编（跳过一次恢复，仍会存新一代）'
+        description: '忽略构建缓存强制重编（默认 true：跳过恢复，tools/toolchain 每次从源码重编，约 +1.5~2.5 小时；仍会存新一代）'
         required: false
-        default: 'false'
+        default: 'true'
         type: choice
         options:
           - 'false'
           - 'true'
       bundle_kmod:
-        description: '内置离线 kmod 仓库（全量 kmod 置 =m 编出不装，.apk 收拢进固件本地源；固件体积上升）'
+        description: '内置离线 kmod 仓库（默认 true：全量 kmod 置 =m 编出不装，.apk 收拢进固件本地源；固件体积上升）'
         required: false
-        default: 'false'
+        default: 'true'
         type: choice
         options:
           - 'false'
