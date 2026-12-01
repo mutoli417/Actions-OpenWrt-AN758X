@@ -1,6 +1,6 @@
 #!/bin/sh
 # 无线 WiFi 默认值：2.4G/5G 国家码 CN、5G 信道 auto、频宽 160MHz
-# 由 diy-part2.sh 生成（编译期常量注入）
+# 仓库 files/ 覆盖层脚本：国家码 / 信道 / 频宽在此静态写入
 
 COUNTRY_24G='CN'
 CHANNEL_24G='auto'
@@ -51,8 +51,25 @@ for dev in $(uci -q show wireless | sed -n 's/^wireless\.\([A-Za-z0-9_-]*\)=wifi
 	changed=1
 done
 
-# B-L11: 不再硬编码覆盖 SSID（保留首次开机生成或用户自定义 SSID）；
-#   country_ie 非标准 UCI 选项，已移除（国家码 country 已足够）。
+for iface in $(uci -q show wireless | sed -n 's/^wireless\.\([A-Za-z0-9_-]*\)=wifi-iface$/\1/p'); do
+	dev="$(uci -q get wireless.$iface.device 2>/dev/null)"
+	band="$(uci -q get wireless.$dev.band 2>/dev/null)"
+	hwmode="$(uci -q get wireless.$dev.hwmode 2>/dev/null)"
+	is5g=0
+	[ "$band" = "5g" ] && is5g=1
+	[ -z "$band" ] && [ "$hwmode" = "11a" ] && is5g=1
+	# 已有自定义 SSID 则保留，不覆盖；仅在 SSID 为空时填中性默认名
+	cur_ssid="$(uci -q get wireless.$iface.ssid)"
+	if [ -n "$cur_ssid" ]; then
+		continue
+	fi
+	if [ "$is5g" = "1" ]; then
+		uci -q set wireless.$iface.ssid="PonWrt_5G"
+	else
+		uci -q set wireless.$iface.ssid="PonWrt_2G"
+	fi
+	changed=1
+done
 
 if [ "$changed" = "1" ]; then
 	uci -q commit wireless

@@ -16,8 +16,11 @@ THERMAL_PATH="/sys/class/thermal"
 SHOW_PON_OPTICS=0
 
 # ---------------------------------------------------------------- 工具
-# 毫摄氏度 → "58.7°C"
-fmt_c() { [ -r "$1" ] && awk '{ if ($0 ~ /^[0-9]+$/) printf("%.1f°C", $0 / 1000); else print "--" }' "$1" 2>/dev/null; }
+# 毫摄氏度 → "58.7°C"；非纯数字（缺失/乱码）返回空，避免被 awk 当成 0 显示 0.0°C
+fmt_c() {
+	[ -r "$1" ] || return 0
+	awk '$0 ~ /^[0-9]+$/ { printf("%.1f°C", $0 / 1000) }' "$1" 2>/dev/null
+}
 
 # 浮点字符串 → 保留 1 位小数（与 CPU/WiFi 的 %.1f 保持一致）；非数字返回空
 f1() { [ -n "$1" ] && awk -v v="$1" 'BEGIN { if (v ~ /^-?[0-9]+(\.[0-9]+)?$/) printf("%.1f", v) }' 2>/dev/null; }
@@ -60,7 +63,7 @@ if [ -r "$THERMAL_PATH/thermal_zone0/temp" ]; then
 	cpu_temp="$(fmt_c "$THERMAL_PATH/thermal_zone0/temp")"
 fi
 
-# WiFi 温度（mt76 / MT7915 双频单芯片）
+# WiFi 温度（mt76 驱动，MT7916 / MT7996 双频单芯片）
 # 2.4G/5G 共用同一颗 die，芯片内部只有一个温度传感器；两个 phy 的 hwmon
 # 读到的是同一个温度。这里只取第一个有效节点作为芯片温度，不再分频段贴标签。
 # mt76 的 hwmon 可能挂在 phy*/hwmon* 或 phy*/device/hwmon/hwmon*，两种都试。
@@ -74,9 +77,10 @@ for p in "$IEEE_PATH"/phy*/hwmon*/temp1_input \
 	break
 done
 
-# SW-ASIC 温度（MT7530 有线交换机芯片）
+# SW-ASIC 温度（Airoha EN7581 内置 GSW 交换芯片，en7581-switch）
 # 遍历 /sys/class/hwmon，按 name 前缀 mt7530* 匹配交换机 ASIC，不依赖 hwmon 编号；
-# mt7915_phy0/phy1 是 WiFi 芯片，前缀不同不会误匹配。
+# 注：EN7581 GSW 是否暴露 hwmon 温度节点依机型而定，匹配前缀需在真机
+# /sys/class/hwmon/*/name 上复核；WiFi 芯片（mt7916/mt7996）前缀不同不会误匹配。
 sw_temp=""
 for h in /sys/class/hwmon/hwmon*; do
 	[ -d "$h" ] || continue
