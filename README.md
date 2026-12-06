@@ -57,7 +57,7 @@
 |---|---|---|
 | `ADD_AIROHA_NPU` | `luci-app-airoha-npu` | 启用；NPU 卸载 / CPU 频率 / Frame Engine / PPE 流表 |
 | `ADD_LUCI_APP` | `luci-app-natmode`、`luci-app-pon-status`、`luci-app-igmpproxy` | 启用；NAT 类型三选一、PON 光模块卡片、IGMP Proxy 组播代理 Web 界面 |
-| `ADD_FLUENT` | `luci-theme-fluent` | 已停用；默认皮肤 bootstrap，停止拉取 |
+| `ADD_FLUENT` | `luci-theme-fluent` | 启用；备用主题，默认皮肤仍为 bootstrap，可在 LuCI 设置切换 |
 | `ADD_PASSWALL` | `luci-app-passwall` + `xray-core` / `sing-box` | 已停用；sing-box 由 `BUNDLE_PROXY` 门控 |
 | `ADD_OPENCLASH` | `luci-app-openclash` | 已停用；⚠ 会拖 Ruby 进构建，首次 +20~40 分钟 |
 | `ADD_MOSDNS` | `luci-app-mosdns` | 已停用；不编入 MosDNS 本体 |

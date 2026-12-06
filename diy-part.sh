@@ -58,7 +58,7 @@ WDT_PATCH
 # 温度不走插件：autocore 的 /sbin/tempinfo 提供（见 files/sbin/tempinfo）
 # ---------------------------------------------------------
 ADD_AIROHA_NPU=true    # luci-app-airoha-npu：Airoha SoC 状态页（NPU/CPU/Frame Engine/PPE）
-ADD_FLUENT=false       # luci-theme-fluent：Fluent 2 风格主题（已移除，默认皮肤 bootstrap，停止拉取）
+ADD_FLUENT=true        # luci-theme-fluent：备用主题（默认皮肤仍为 bootstrap，可在 LuCI 设置切换）
 ADD_FLUENT_LITE=false  # luci-theme-fluent-lite：轻量版（与 fluent 互斥，二选一）
 ADD_FLUENT_DASH=false  # luci-mod-fluentdashboard：可选状态概览卡片
 ADD_PASSWALL=false     # luci-app-passwall：已停用（无其他插件引用）；xray-core 随之一并不编入（sing-box 由 BUNDLE_PROXY 门控）
