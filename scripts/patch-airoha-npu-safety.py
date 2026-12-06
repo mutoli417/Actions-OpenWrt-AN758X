@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""luci-app-airoha-npu 安全加固补丁（AN758X 定制）
+"""luci-app-airoha-npu 安全加固补丁（AN758X 定制，适配 Enceka v1.4.0）
 
-背景：上游 v1.3.0（commit 078003a）已自带 devmem 空值保护——每个
-``val=$(devmem ...)`` 后面都跟 ``[ -n "$val" ] || return 1``，``pll_snapshot()``
-任一读空即拒绝写入。历史 ``patch-airoha-npu.py`` 依赖的两处正则锚点
-（``# Step 6: Wait for PLL lock``、``$(($(devmem ...)))``）在新版中均已不存在，
-实测 0 命中、文件零改动，故整体退役，改由本脚本做上游没有的三件事：
+上游 Enceka/luci-app-airoha-npu v1.4.0 已自带 devmem 空值保护——
+``pll_snapshot()`` 任一读空即拒绝写入。本脚本做三件上游没有的事：
 
   1) [AN758X-OC-GUARD] 超频默认关闭：/etc/config/airoha_npu 的
      settings.overclock_enabled 不为 1 时 set_overclock 直接拒绝；
@@ -43,24 +40,24 @@ GATE_BLOCK = (
 )
 
 CLK_OLD = (
-    "\tlocal npu_clock=0\n"
-    "\tif [ -f \"/sys/kernel/debug/clk/npu/clk_rate\" ]; then\n"
-    "\t\tnpu_clock=$(cat /sys/kernel/debug/clk/npu/clk_rate 2>/dev/null || echo 0)\n"
+    "\tC_NPU_CLOCK=0\n"
+    "\tif [ -f \"${ROOT}/sys/kernel/debug/clk/npu/clk_rate\" ]; then\n"
+    "\t\tC_NPU_CLOCK=$(as_uint \"$(cat \"${ROOT}/sys/kernel/debug/clk/npu/clk_rate\" 2>/dev/null)\")\n"
     "\tfi\n"
 )
+
 CLK_NEW = (
-    "\tlocal npu_clock=0\n"
+    "\tC_NPU_CLOCK=0\n"
     "\t# " + CLK_MARK + " clk 子系统只注册全局 clk_summary/clk_dump，没有 per-clock 的\n"
     "\t# <name>/clk_rate 目录；原路径在 an7581 上恒不存在 → 页面 NPU 频率恒 0。\n"
-    "\tif [ -f \"/sys/kernel/debug/clk/npu/clk_rate\" ]; then\n"
-    "\t\tnpu_clock=$(cat /sys/kernel/debug/clk/npu/clk_rate 2>/dev/null || echo 0)\n"
-    "\telif [ -r \"/sys/kernel/debug/clk/clk_summary\" ]; then\n"
+    "\tif [ -f \"${ROOT}/sys/kernel/debug/clk/npu/clk_rate\" ]; then\n"
+    "\t\tC_NPU_CLOCK=$(as_uint \"$(cat \"${ROOT}/sys/kernel/debug/clk/npu/clk_rate\" 2>/dev/null)\")\n"
+    "\telif [ -r \"${ROOT}/sys/kernel/debug/clk/clk_summary\" ]; then\n"
     "\t\t# 首列层级缩进后找精确字段 npu，取其后第一个 >=6 位纯数字（rate 列）\n"
-    "\t\tnpu_clock=$(awk '{for(i=1;i<=NF;i++) if($i==\"npu\"){"
+    "\t\tC_NPU_CLOCK=$(as_uint \"$(awk '{for(i=1;i<=NF;i++) if($i==\"npu\"){"
     "for(j=i+1;j<=NF;j++) if($j ~ /^[0-9]+$/ && length($j)>5){print $j; exit}}}' "
-    "/sys/kernel/debug/clk/clk_summary 2>/dev/null | head -1)\n"
+    "\"${ROOT}/sys/kernel/debug/clk/clk_summary\" 2>/dev/null | head -1)\")\n"
     "\tfi\n"
-    "\tcase \"$npu_clock\" in ''|*[!0-9]*) npu_clock=0 ;; esac\n"
 )
 
 

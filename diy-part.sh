@@ -293,9 +293,10 @@ fi
 # --- Airoha SoC 状态页（NPU 卸载 / CPU 频率 / Frame Engine / PPE 流表）---
 # 目录名决定包名（luci.mk: PKG_NAME ?= $(notdir ${CURDIR})），必须是
 # luci-app-airoha-npu，否则 config 里的符号对不上。
-# 源 luanmuc/luci-app-airoha-npu：自带 zh_Hans 翻译，无「根目录+同名子目录」坏结构。
+# 源 Enceka/luci-app-airoha-npu（v1.4.0，main）：自带 zh_Hans 翻译，po 已按
+# LUCI_BASENAME 命名为 airoha-npu.po，无「根目录+同名子目录」坏结构。
 if [ "$ADD_AIROHA_NPU" = "true" ]; then
-  if ! clone https://github.com/luanmuc/luci-app-airoha-npu "$PKG_DIR/luci-app-airoha-npu" main; then
+  if ! clone https://github.com/Enceka/luci-app-airoha-npu "$PKG_DIR/luci-app-airoha-npu" main; then
     echo "::error::luci-app-airoha-npu 拉取失败，后续 defconfig 会静默剔除该包"
     exit 1
   fi
@@ -305,8 +306,9 @@ if [ "$ADD_AIROHA_NPU" = "true" ]; then
     exit 1
   fi
   echo "   版本: $(grep -m1 '^PKG_VERSION' "$PKG_DIR/luci-app-airoha-npu/Makefile" 2>/dev/null)"
-  # po 必须改名 airoha-npu.po：luci.mk 按 po 主名生成 lmo，运行时按
-  # LUCI_BASENAME(=airoha-npu) 查找，不改名则中文不生效。
+  # po 必须是 airoha-npu.po：luci.mk 按 po 主名生成 lmo，运行时按
+  # LUCI_BASENAME(=airoha-npu) 查找，不改名则中文不生效。Enceka v1.4.0 已自带
+  # 该命名，下面的 mv 仅作旧命名兼容（命中才执行，否则 no-op）。
   PODIR="$PKG_DIR/luci-app-airoha-npu/po"
   if [ -f "$PODIR/zh_Hans/luci-app-airoha-npu.po" ]; then
     # 确保 Language 头是 zh_Hans（上游头部缺该字段时 po2lmo 可能识别异常）
@@ -329,10 +331,8 @@ if [ "$ADD_AIROHA_NPU" = "true" ]; then
   python3 "$GITHUB_WORKSPACE/scripts/patch-airoha-npu-i18n.py" \
     "$PODIR/zh_Hans/airoha-npu.po" \
     || { echo "::error::NPU 中文覆盖翻译补丁未命中"; exit 1; }
-  # 安全加固（scripts/patch-airoha-npu-safety.py）：
-  #   旧 patch-airoha-npu.py 已退役——上游 v1.3.0 重写了 PLL 流程，两处锚点
-  #   全部失效，实测 0 命中、文件零改动，只在日志里留一条 warning。
-  #   现在改做三件上游没有的事：超频闸门（默认关闭）、超频上限 1200MHz、
+  # 安全加固（scripts/patch-airoha-npu-safety.py，适配 Enceka v1.4.0）：
+  #   做三件上游没有的事：超频闸门（默认关闭）、超频上限 1200MHz、
   #   NPU 频率取值回退到 clk_summary（an7581 无 per-clock clk_rate 目录）。
   #   另由 patch-airoha-npu-fwversion.py 修固件版本提取：busybox tr 的
   #   [:print:] 类在 complement 下失效，版本串被打散，改 grep -a 直取二进制。
