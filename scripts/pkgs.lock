@@ -6,7 +6,7 @@
 https://github.com/LazuliKao/openwrt-fttr c9f1cb38ac2ef7bc507b571ae3815d982d26e390        # FTTR feed
 https://github.com/LazuliKao/luci-app-fttr c4e5f8c195fe94fa0b81cda0be0fda68bb03623e         # luci-app-fttr
 https://github.com/qwe-qaq/luci-app 2e95bd7355a3e50692dafad56592776a10ba081c                   # natmode/pon-status/igmpproxy/ledpanel
-https://github.com/Enceka/luci-app-airoha-npu 13c1a13f6b3d4573cfb4ec883bc4ea7a85d2f07d          # v1.4.0 + WAN 物理 netdev 解析(PPPoE/VLAN/bridge) + 流守恒/ACK 过滤归因；safety/fwversion 锚点基于此版本
+https://github.com/Enceka/luci-app-airoha-npu 5b8bc1fdc2b0ae03ebe6769a7eab6605b9d30389          # v1.4.0 + 有线-only 板型 has_wifi 检测 + resetCpuFreq 恢复出厂 governor/边界 + cpufreq 自动持久化；safety/fwversion 锚点基于此版本
 https://github.com/Openwrt-Passwall/openwrt-passwall 447fc03789fea3596c6d94ef8bd44d19791302e6   # 仅拷 luci-app-passwall
 https://github.com/vernesong/OpenClash e553e82e01c697aefbe1555261a503f425e00ccd                 # master
 https://github.com/sbwml/luci-app-mosdns a8a6caffe04167dbb17407a63463eb4ce7243873              # v5 分支
