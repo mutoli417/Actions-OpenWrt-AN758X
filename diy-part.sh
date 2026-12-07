@@ -58,9 +58,6 @@ WDT_PATCH
 # 温度不走插件：autocore 的 /sbin/tempinfo 提供（见 files/sbin/tempinfo）
 # ---------------------------------------------------------
 ADD_AIROHA_NPU=true    # luci-app-airoha-npu：Airoha SoC 状态页（NPU/CPU/Frame Engine/PPE）
-ADD_FLUENT=true        # luci-theme-fluent：备用主题（默认皮肤仍为 bootstrap，可在 LuCI 设置切换）
-ADD_FLUENT_LITE=false  # luci-theme-fluent-lite：轻量版（与 fluent 互斥，二选一）
-ADD_FLUENT_DASH=false  # luci-mod-fluentdashboard：可选状态概览卡片
 ADD_PASSWALL=false     # luci-app-passwall：已停用（无其他插件引用）；xray-core 随之一并不编入（sing-box 由 BUNDLE_PROXY 门控）
 ADD_OPENCLASH=false    # luci-app-openclash：已停用（无其他插件引用）；依赖 Ruby/Rust，编译极慢
 ADD_MOSDNS=false       # luci-app-mosdns：已停用；本体不编入
@@ -417,27 +414,6 @@ fi
 if [ "$ADD_SMARTDNS" = "true" ]; then
   clone https://github.com/pymumu/luci-app-smartdns "$PKG_DIR/luci-app-smartdns" master
 fi
-# --- luci-theme-fluent ---
-# ⚠ 包在仓库的 package/ 子目录下，不能直接 clone 到 package/custom，
-#   必须把子目录拷出来，否则 buildroot 扫不到 Makefile
-if [ "$ADD_FLUENT" = "true" ] || [ "$ADD_FLUENT_LITE" = "true" ] || [ "$ADD_FLUENT_DASH" = "true" ]; then
-  FLUENT_TMP="$(mktemp -d)/fluent"
-  clone https://github.com/LazuliKao/luci-theme-fluent "$FLUENT_TMP" main
-
-  for p in luci-theme-fluent luci-theme-fluent-lite luci-mod-fluentdashboard; do
-    case "$p" in
-      luci-theme-fluent)        [ "$ADD_FLUENT" = "true" ] || continue ;;
-      luci-theme-fluent-lite)   [ "$ADD_FLUENT_LITE" = "true" ] || continue ;;
-      luci-mod-fluentdashboard) [ "$ADD_FLUENT_DASH" = "true" ] || continue ;;
-    esac
-    [ -d "$FLUENT_TMP/package/$p" ] || { echo "::error::$p 不存在"; continue; }
-    rm -rf "$PKG_DIR/$p"
-    cp -a "$FLUENT_TMP/package/$p" "$PKG_DIR/$p"
-    echo "✅ 已拷贝: $p"
-  done
-  rm -rf "$FLUENT_TMP"
-fi
-
 if [ "$ADD_EASYTIER" = "true" ]; then
   clone https://github.com/EasyTier/luci-app-easytier "$PKG_DIR/luci-app-easytier" main
 fi
@@ -636,7 +612,6 @@ if [ -n "$(ls -A "$PKG_DIR" 2>/dev/null)" ]; then
   fi
 
   # 与 configs/*.config 里 =y 的包一一对应；没进索引的会被 defconfig 静默剔除。
-  [ "$ADD_FLUENT"    = "true" ] && REQUIRED="$REQUIRED luci-theme-fluent"
   [ "$ADD_OPENCLASH" = "true" ] && REQUIRED="$REQUIRED luci-app-openclash"
   [ "$ADD_PASSWALL"  = "true" ] && REQUIRED="$REQUIRED luci-app-passwall"
   [ "$ADD_MOSDNS"    = "true" ] && REQUIRED="$REQUIRED luci-app-mosdns"
